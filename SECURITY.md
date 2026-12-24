@@ -1,57 +1,330 @@
 # Security Policy
 
+If you have found a security problem in Hermod, the first two sections say how to report it and what happens then. If
+you use Hermod, the rest says what it is meant to prevent and what it does not protect against.
+
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in hermod, please report it responsibly.
+Please report a security problem in Hermod to us in private, so that it can be fixed before it is made public.
 
 **Do NOT open a public issue.**
 
 Email: wyrd@wyrdsekai.org
 
-We will acknowledge receipt within **3 business days** and give you an initial
-assessment within **14 days**. If a fix is warranted we aim to release it and
-publish an advisory within **90 days** of the report — the usual disclosure
-window — and sooner when an issue is being actively exploited. If we need
-longer, we will tell you why rather than let the deadline pass in silence.
+We will confirm that we received your report within **3 business days**, and give you a first assessment within
+**14 days**. If it needs a fix, we aim to release the fix and publish an advisory (a public notice of the problem and
+its fix) within **90 days** of your report, which is the usual time allowed before a problem is made public, and sooner
+when somebody is already using the problem in attacks. If we need longer, we will tell you why rather than let the
+deadline pass in silence.
 
 ## Credit
 
-Unless you ask us not to, we will name you in the advisory and the release
-notes for the fix. Tell us how you would like to be credited (name, handle,
-affiliation, a link); if you say nothing we will use the name you reported
-under. We do not run a bug bounty and cannot offer payment — credit and a
-straight answer are what we have.
+Unless you ask us not to, we will name you in the advisory and in the release notes for the fix. Tell us how you would
+like to be named (name, handle, affiliation, a link); if you say nothing, we will use the name you reported under. We do
+not run a bug bounty and cannot pay for reports: credit and a straight answer are what we have.
 
-We will not pursue or support legal action against anyone who reports in good
-faith, stays within the scope below, avoids privacy violations and service
-disruption, and gives us reasonable time to respond before disclosing.
+We will not pursue or support legal action against anyone who reports in good faith, stays within the scope below,
+avoids violating anybody's privacy and disrupting any service, and gives us reasonable time to respond before making the
+problem public.
 
 ## Scope
 
-hermod moves work between machines and carries consent with it. Security
-concerns include:
+Hermod lets machines and people use each other's machines, with permission: for example, a laptop can ask an AI model
+that runs on the graphics card of another computer in the same home. This section lists what counts as a security
+problem in it. These are the words it uses:
 
-- **Grant forgery or widening.** A `SignedGrant` that verifies when it should
-  not, or that can be re-scoped in transit. Signing bytes are canonical and
-  length-prefixed for this reason.
-- **Admission bypass.** Anything that causes a device to execute a task it
-  should have declined — wrong data domain, expired envelope, missing grant.
-- **Transport-level attacks.** Forged or replayed advertisements that poison a
-  capability table, or gossip that lets one device impersonate another.
-- **Information disclosure.** Task parameters, model names or data-domain
-  residency leaking to devices that should not see them.
+| Word | What it means |
+|---|---|
+| **house** | The machines and the people that belong together, such as one household. |
+| **machine** | A computer in the house. |
+| **person** | Somebody in the house. Each person has a key of their own and signs with it. |
+| **program** | A script or an AI agent that takes part in the house under a name and a key of its own. |
+| **house key** | The key that stands for the house. It signs which machines and people belong. |
+| **PIN**, **passphrase**, **24 words** | A person's PIN confirms their everyday changes. The passphrase protects the house key. The 24 words are written on paper, and are the way back when a computer or a phone is lost; whoever has the house's 24 words can sign anything that the house key can. |
+| **house list** | The signed records that say who belongs to the house and who may do what. Every machine keeps a copy, and checks each record itself. |
+| **record** | One signed entry of the house list. It is valid for a set time, and can be revoked before that. |
+| **grant** | A signed permission, one kind of record: who may use what, how much, at which hours and until when. |
+| **owner**, **manage** | Everything has an owner: the house, or a person. The owner can let somebody manage a thing, which means giving others the use of it. An admin manages the things of the house. |
+| **private data** | Data of one person, whoever owns the machine it is on. |
+| **lend** | A machine lends something when it makes it available to the others in the house: a graphics card, an AI model, disk space, a device. |
+| **device** | Something attached to a machine that it lends under a name: a printer, its speakers, its screen, or what is plugged into a USB port. Lending one for a time is called a loan. A camera or a microphone is lent too, but as the private data of one person. |
+| **digits**, **confirm** | Sixteen characters that stand for a person's key, for saying whom you mean where a name is not enough. The house confirms a person when it says with its own key who they are, once: after they answered a code on the screen with their phone or at their computer, or typed their account and PIN at the computer that has the key of the house. Only a confirmed person can be given a camera or a microphone. |
+| **announcement** | A signed message in which a machine says what it lends, and whether that is free. |
+| **the check** | What the machine that is asked to do something does with every request before anything else: it checks who sent it, that it is meant for this machine, that it is new, and that a grant allows it. In the code it is called the door. |
+| **message server** | The program through which the machines talk to each other: a NATS server, which one machine of the house runs. |
+| **the page** | A web page for phones, which one machine of the house serves. A phone, in its browser or in the app for phones, reaches the house through that machine. |
+| **"mine"** | Saying "mine" for a machine or its graphics card keeps it for yourself: nothing new of the house is started on it. |
+| **backup copies** | Copies of a person's folders, encrypted on their own computer and kept on a machine that lends disk space. restic makes them. |
+| **folders** | Folders that Syncthing keeps the same on a person's own devices, such as a phone and a laptop, and on a machine that lends disk space. |
+| **room** | A container on a machine, in which one person runs their own programs. Incus makes it. |
+| **upkeep** | A machine bringing its packages up to date, or restarting, when somebody who was given that asks. |
+
+Security problems include:
+
+- **Forged or widened permission.** A record of the house list that is accepted as valid when it should not be: because
+  it was signed by somebody who neither owns nor manages what it is about, was changed on the way, lasts longer or
+  covers more than its signer may give, has ended, or was revoked.
+- **Climbing** (gaining rights that one was not given). Any way for somebody who manages something to manage more, to
+  let others manage, or to keep what they gave in force after they no longer manage.
+- **Getting past the check.** Anything that makes a machine run a request that it should have refused: a request from
+  somebody whom the house list does not accept now, one meant for another machine, one it has seen before, one that is
+  too old, one above a limit, or one that no grant allows.
+- **Opening somebody's private data without them.** Anything that the house key, an admin or another person can sign
+  that opens a person's private data.
+- **Reading, changing or removing what somebody keeps on another machine.** The machine that lends the space may know
+  how much there is, and nothing else. Without the person's PIN, backup copies can only be added.
+- **Taking somebody's place.** An announcement, a request or an answer that is believed to come from a machine or a
+  person that did not sign it. So is a phone that is accepted into the house without having scanned the QR code.
+- **Copies of the house list that disagree.** Two machines that have received the same records, and give different
+  answers about them.
+- **Saying too much.** A log, an announcement or a ledger (a machine's record of the requests it handled) that holds a
+  prompt, a file name, or anything else that the asker wrote.
+- **More than three things as root.** The Hermod service, which runs on each machine, runs without root and cannot
+  become root. Where somebody who runs a machine has switched upkeep on (`hermod upkeep`), a small helper script,
+  `upkeep.sh`, stands beside the service: the system starts it as root for one request from the service. It does three
+  things: it asks the package archives what is new, it brings packages up to date that are installed already, and it
+  restarts the machine. Only a package that is installed can be named to it. What a newer version needs that is not
+  there yet comes with it, from the archives that the machine uses already, as with any upgrade; nothing is removed. It
+  does one thing at a time, and reads one line of what it is sent. Anything that makes it do something else is in scope:
+  - running what it was sent;
+  - installing something on the machine by naming it;
+  - removing something;
+  - taking an option, a version or a path for the name of a package;
+  - restarting the machine while its packages are being changed;
+  - letting anything that it runs read the rest of what was sent.
+
+  It can be reached from the service's account only, and so by what the service runs under that account: the service
+  itself, its message server, and Syncthing, which keeps the folders in step. If it answers anybody else, that is in
+  scope. So is any way to have it asked by somebody who was not given that machine's upkeep by name, or outside the
+  hours and limits of that grant.
+- **Using a device without being given it by name.** A device is lent only to somebody whom a grant names that device
+  for, or who manages what its machine lends. A grant for everything that a machine lends, or for everything in the
+  house, does not include it. In scope: anything that lets somebody else use a device; that reaches it through
+  somebody else's loan; that keeps it after "mine" was said at its machine, after its time was over, or after the grant
+  ended; or that gets two people the same device at once.
+- **More as root, for devices, than these few things.** Where a machine lends its speakers, its screen or a USB device,
+  or borrows USB devices, a second helper script, `devices.sh`, stands beside the service. The system starts it as root
+  for one request from the service, as it does `upkeep.sh`. It starts and ends what plays or shows in the session of
+  whoever is logged in at that machine's screen. It hands a USB device over to the machine that borrows it, and takes
+  it back. On a machine that borrows, it attaches the device and lets the system use it. For a camera or a microphone
+  it starts and ends a closed-off service that reads that one device, tries beforehand whether such a service is
+  really closed off on that machine, and keeps a second one running that tells whoever is at the machine. Which devices it may lend it
+  reads from a list that only root can write. It is sent one line: a fixed word for what to do, then names, numbers or
+  the place of a loan's connection, each of which it checks; never a command. A machine
+  that lends only a printer has no such helper. In scope: anything that makes it do something else, act on a device
+  that root did not put on its list, or answer anybody but the service's account.
+- **Seeing or hearing through a camera or a microphone without its owner having meant exactly that.** A camera or a
+  microphone belongs to one person. It opens only by that person's own signature on a grant that names that one
+  camera, for one person whom the house has confirmed, to read, within the time that the grant says. In scope:
+  anything else that opens one, such as a grant on everything of the owner's, a grant to a group or to everybody, a
+  grant by the house key, by an admin, or by somebody who manages the owner's data or the machine; a grant that has
+  ended or was taken back; a camera other than the one that was set up; and anything that tells somebody who is
+  neither its owner nor using it that it exists, or that it is in use.
+- **A camera that is on while the person at the machine is not told, or cannot end it.** Whoever is logged in at the
+  machine's own screen or text console is told while a camera or microphone of that machine is on, and so is whoever
+  logs in later; where Hermod cannot tell whether they would see it, nothing is lent. "Mine", said at that machine,
+  ends it at once, and it stays off until the same account or root releases it there. In scope: a loan during which
+  such a person is not told; one that goes on after "mine"; a "mine" that anybody else lifts, or that is lifted from
+  another machine.
+- **A name that leads to another person.** A grant to one person says what its signer read that person to be called,
+  and counts only while the list of the machine that looks calls them so. A person is confirmed only with the
+  passphrase of the house, and only after one of three things: their own key has answered a code that only the
+  screen of whoever has the passphrase showed; or they typed the PIN of their account at the computer that has the
+  key of the house, where their key was made; or the house had confirmed that same key under that name before and
+  has not put them out since. In scope: a machine that honours such a grant for somebody whom its list calls
+  otherwise; any way to a confirmation without the passphrase, or for a key of which none of the three is true; an
+  answer that whoever carried it made or changed; two people confirmed under names that are the same, or look the
+  same, both being given a camera; digits of a key being taken for a name, or a name for digits.
+- **A keyboard through the back door.** A USB device that a machine borrows is held back until the machine has read
+  what the device says it is and which of its own drivers would take it. Storage, printers, scanners and sound that
+  only plays are let in. A keyboard, a mouse, a hub, a Bluetooth adapter and a reader for smart cards never are,
+  whatever the lending machine says and whatever option is given. In scope: anything that gets such a device let in.
 
 ## Design Principles
 
-- **Deny by default.** No authority key, no grant, an expired grant or a
-  re-scoped grant all mean refuse.
-- **The executor decides.** Placement is a proposal; the receiving device
-  re-checks eligibility itself and may always refuse.
-- **Consent is verified at the data**, not at the sender.
-- **No presence.** hermod carries work. It is not a channel for who is online,
-  and transports must not multiplex that onto its subjects.
+These are the rules that Hermod's security is built on.
+
+- **Everything has an owner, and nobody stands above one.** Each thing belongs to the house or to a person, and no key
+  or account ranks above its owner.
+- **Deny by default.** No grant, no record, no key, or a record that has ended, was revoked or was changed: each of
+  these means the request is refused.
+- **The machine that does the work decides.** It checks everything itself, and may always refuse.
+- **Whether something is valid is worked out when it is used**, not when it was signed.
+- **The transport is not trusted** (the network, and the message server that passes the messages on). Every message is
+  signed by whoever sends it, and checked by whoever receives it.
+- **Availability, not presence.** Hermod says whether a machine, and what it lends, is available. It is not a way to
+  tell who is there.
 
 ## What is not in scope
 
-hermod does not authenticate the transport itself. Securing the NATS
-connection — TLS, credentials, subject permissions — belongs to the deployment.
+These are the limits of what Hermod protects: what others can see or do in spite of it.
+
+- **Messages are signed, not encrypted.** Whoever runs the message server (the NATS server) can read what passes through
+  it, and can drop it. Securing the connection (TLS, credentials, NATS subject permissions) is the job of whoever sets
+  up the house.
+- **The administrator of a machine.** Whoever administers a machine can see what runs on it.
+- **A stolen house key.** It cannot be revoked; the house has to be made again.
+- **The machine that serves the page.** The page for phones comes from a machine of the house. A phone's key cannot be
+  copied out of the phone, and nothing is signed while the page is closed; but whoever runs that machine could have an
+  open page sign something other than what it shows. Trust that machine as you would a computer at which you type a PIN.
+  The same goes for an impostor on the network, if the browser's warning about the certificate is waved away. To avoid
+  that, let the phone trust the house's own certificate, which can vouch for that one address only, or serve the page
+  under the machine's name in Tailscale (`hermod page --tailscale`), whose certificate a public authority signs, so that
+  no browser warns. That name is then in the public lists of certificates.
+- **The machine that keeps backup copies.** Whoever administers it can delete or damage the copies. They cannot read
+  them. That a copy is gone is noticed when the next one is made; damage is found within some weeks, because each weekly
+  test reads back a part of everything. The administrator sees how much there is, when it came, and the names of the
+  computer and of the user that it came from.
+- **Programs in somebody's account, and that person's backup copies.** Any program that runs under somebody's account
+  can add backup copies of its own beside theirs, and can read theirs. It cannot remove any.
+- **The machine that keeps folders.** A machine that keeps somebody's folders sees how many files and directories there
+  are, how large each is, when they arrive, what the owner calls the folder and what the device calls itself. It sees
+  neither the names of the files nor what is in them: the device encrypts them, which is Syncthing's doing, and
+  Syncthing's makers call that part of it a beta. Whoever administers the machine can delete or damage a folder. A
+  folder is not a backup copy: what is deleted on a device is deleted on the machine too.
+- **Saying that a device is yours.** The machine takes a person's word that a device is theirs, and a device's id is no
+  secret on the network that it is on. Whoever in the house says first that a device is theirs has its folders counted
+  as their own, sees what the folders are called and how large they are, and can have them removed from the machine.
+  They cannot read them. The device's real owner is told that somebody else has named it.
+- **Giving a folder to somebody else.** From then on the folder is as much theirs as its owner's: whoever has its
+  password can read it, change it and delete from it, on every device that keeps it. The machine cannot read the folder,
+  and so cannot hold anybody to reading only. Taking the folder back puts their devices out of it at that machine within
+  about two seconds. It takes back nothing that they have by then, and the password that they know still opens that. The
+  house list, which every machine of the house has, says who gave whom a folder and until when, naming the folder by the
+  digits of its directory; it does not say what the folder is called.
+- **Limits on space hold less exactly for folders than for backup copies.** A folder that does not fit into what its
+  owner may keep does not begin to arrive. But a device that adds more while its folder is open (accepting data) can get
+  in what arrives within about two seconds, before the folder is closed again. And the list of what a device says it has
+  is written down before it is known whether that fits, up to some megabytes; after that, the folder is stopped.
+- **Programs.** A program is a person of the house with a key of its own. That key lies on the program's machine with no
+  PIN protecting it, so whoever administers that machine has it. The key is valid on that machine alone, so a copy of it
+  is of no use elsewhere. A program in a person's account cannot be told apart from anything else that runs there, so it
+  may look at what there is, ask a model or another program, propose changes, and leave a note or a question for a
+  person who has allowed it to, and no more. A program of the house (one that belongs to
+  the house rather than to a person) has an account of its own on its machine; whatever runs in that account is the
+  program. Its key is made from the house's 24 words and the program's name, so that the house can have the same program
+  again on another machine from the 24 words on paper. So whoever holds those words can be any program of the house, as
+  they can already sign anything of the house. A program signs nothing in the house list. What it proposes is shown to a
+  person in Hermod's own words, not the program's, before they sign. A program of the house may ask for what it was
+  given and nothing else, through the check of the machine that it asks, under its own name. But a program reads what
+  others wrote, and what it reads can tell it what to do: give it no more than you would have it misuse.
+- **Reading the house list.** Whoever was given the house list to read knows who is in the house, which keys are theirs,
+  the groups, the machines, and what was given to whom and until when. They do not learn what anybody's own data is
+  called, nor what was used.
+- **Devices.** What somebody who was given a device can do with it, and what the two machines of a loan can see:
+  - Whoever was given speakers can play as loud as they send.
+  - Whoever was given a screen has a player on that machine read their video, in the session of whoever is logged in
+    there. The player is held to one kind of file and picture and three kinds of sound, but a fault in it would be a
+    fault in that person's session. Give a screen only to somebody whom you would let play a video file on that machine.
+  - While something is shown, that screen does not lock, so the desktop of whoever is logged in stays open that long.
+  - A printer prints what it is sent, as it would for anybody at its machine.
+  - A storage device that is borrowed is read by the borrowing machine like any stick that somebody plugs into it. Once
+    let in, it is that machine's: its desktop may open it for whoever sits at the screen, not only for the borrower.
+  - With `--whatever-it-is`, said both where the machine was set up and by the person who borrows, a machine takes USB
+    devices of other kinds too, and then trusts the lending machine as if somebody had plugged the device in by hand.
+  - A program on the borrowing machine that lets in new USB devices by itself (USBGuard with such a policy, for one)
+    can let a borrowed device in before Hermod has looked at it.
+  - The connection of a loan is encrypted between the two machines, and each lets in only the other. Whoever
+    administers either machine can see what goes through it. Whoever runs the message server sees who borrows which
+    device and when, and nothing of what is printed, played or shown.
+- **A camera or a microphone.** What its owner trusts when one is set up, and what others can still learn:
+  - Root on the machine can use the camera without Hermod. The account of the Hermod service there can open a camera
+    that was set up for lending, at any time. To set one up is to trust both. Root on a machine where a person's key
+    lies can sign as that person.
+  - Whoever is given one can keep what they saw and heard.
+  - Whoever runs the message server can read that a camera or microphone is asked for, by whom and under which name,
+    and who has it; never what it sees or hears. Other accounts on the borrowing computer can see the command that
+    a person types there.
+  - Only whoever is logged in at the machine itself is told, not somebody who came over the network. On a locked
+    screen the notice may be seen only after unlocking. With nobody logged in, only the camera's own light shows that
+    it is on; a microphone has no light.
+  - A camera is known by the port it is plugged into, its maker, its model and its serial number. Another of the same
+    model in the same port cannot be told from it.
+  - The service that reads the camera can read what every account of that machine may read. It can write only its own
+    folder and temporary files of its own, and has no network and no other device. Hermod tries this on each machine,
+    and again after a new kernel or version; where it does not hold, no camera is lent.
+  - Whoever manages a machine can notice that a name is taken by something of somebody's own there, not what it is.
+- **Names.** What a name is worth:
+  - A confirmation says that somebody answered the code on the screen of whoever has the passphrase with the
+    person's key: with the app, or by typing the code at the computer that has that key. Or it says that somebody at
+    the computer with the key of the house typed the name and the PIN of the account in which the person's key was
+    made. It does not say who held the phone or sat at the computer.
+  - An invitation can be answered by whoever sees its picture first, also in a photograph. The code for somebody who
+    is in the house already can be answered by whoever sees or hears it first, if the list calls the person of their
+    key by that name. A page in a browser could read a picture with the phone's camera and keep the key. So the code
+    is for that person only, the picture is scanned only in the app, and they are given no camera or microphone
+    until their own phone or computer says that the house has confirmed them.
+  - The other computers of the house carry an answer. They can hold it back or spoil it, and then nobody is
+    confirmed; none of them can make one.
+  - A phone is shown the house's records by the machine that serves the page. It checks each one itself, but it
+    cannot see that one was taken back, and it can be kept from seeing a new one. So a phone that says nothing
+    proves nothing.
+  - Whoever else has somebody's first key or their 24 words is that person for the house, and so is whoever is root
+    on the computer that has the key. A phone or computer says when its key came back from words, and the house
+    then confirms it only if it had confirmed that key under that name before and has not put them out since; one
+    that lies about it is not found out. Whoever is root where the passphrase is typed has the passphrase.
+  - Somebody who has only the page in a browser cannot be confirmed, because no installed program holds their key.
+    They need the app, or an account on a computer of the house.
+  - Who is confirmed, and under what name, is no secret inside the house.
+  - For everything but a camera and a microphone, what somebody is called who was let in without the house's key is
+    said by whoever let them in, and a grant by name follows that. Give what matters to people whom the house has
+    confirmed.
+  - Names that look alike are treated as one name, for the alphabets and letters that `PROTOCOL.md` lists. No such
+    list is complete.
+- **Rooms.** A room is a container, and whoever administers its machine can see and change everything in it. Only the
+  kernel keeps it apart from the machine: root inside the room is an unprivileged user on the machine, and the room
+  reaches the internet but not the machine, the home network or another room. But a fault in the kernel that lets a
+  program out of a container lets a guest out. Do not give rooms to people whom you would not let sit at that machine.
+  What a room does on the internet is done from the address of the house, or of the machine's VPN; mail is not let out
+  of it.
+- **What a room is not kept from.** It may fill the machine's swap: its memory is limited, but Incus lets nobody limit
+  swap in a place as restricted as the one where the rooms are. How fast it reads its disk and the network is not
+  limited. It reaches the house's own address on the internet as any computer outside does, and a router that answers
+  machines inside the home at that address answers a room too. It asks the machine to look up names: an answer that is
+  an address at home is withheld, but a name that leads to an address of a VPN such as Tailscale is answered, though the
+  room cannot reach that address.
+- **The service that looks after the rooms.** The Hermod service has no rights of its own with Incus. In the place that
+  the machine's owner sets aside for it in Incus, it can make rooms with limits and remove them, and nothing else: no
+  port forward into a room, no folder of the machine in a room, and no room whose root is root on the machine. The port
+  forwards are made by the machine's owner, one port of the machine led to each room's address. If the service were
+  taken over, it could still change a room's own address, and so let two rooms reach each other; it could not change
+  what the rooms' network reaches.
+- **Rooms reached from outside the home.** A machine that gives rooms can be told a second address, for people who are
+  not at home, and then leads the same ports to the rooms at that address too. Whoever reaches that address at such a
+  port reaches the SSH server of a room, which accepts its person's key and nothing else. Who can reach that address is
+  decided where the address comes from: in Tailscale, by whom the machine is shared with and for which ports. Hermod
+  does not look at where somebody comes from, and neither can the room: Tailscale passes everybody on as the machine
+  itself.
+- **The first connection to a room.** The first time somebody comes into their room, the only thing that says that it is
+  really theirs is the room's own key (its SSH host key) that `hermod room` showed them. Compare it with the key that
+  SSH shows.
+- **Graphics cards in rooms.** A card is taken back from a room by restarting the room, which ends what ran in it. While
+  a room works on a card, models that were lent from that card make way, as they do for work of the person at the
+  machine itself.
+- **Opening a room from a phone.** A room is opened from a phone with a public SSH key that is entered there, and
+  whoever holds that key gets into the room. The phone's signature stands in for the PIN. So whoever holds somebody's
+  phone unlocked can have a room in their name, as they can say "mine" for a card. A phone cannot remove a
+  room.
+- **What a phone signs for the machine with the page.** That machine hands the phone what there is to sign. An app made
+  with the library for phones signs only what belongs to something that its person has just chosen or asked. A request
+  must say what the phone itself said, value for value, and goes only to the machine that was named. A line for the
+  house's list must say, field for field, what the person read on the screen, and each is signed once. Who a person
+  is, and which machine a name means, the app reads in lines of that list whose signatures it checks itself, down to
+  the house's own key. If somebody who may let people in gave a person a false name for this phone alone, the app may
+  not notice, but what it signs says that name and opens nothing. It cannot see what that machine keeps from it, nor
+  that a line was taken back since. It does not check on which machine a program lives, which machines are asked when
+  none is named, or what that machine adds of its own (which pairing, for how many days). The page in a browser makes
+  none of these checks and signs what it is given.
+- **A phone that lends its own model.** It lends it through the machine that serves it the page. A phone has no copy of
+  the house list, so that machine makes the check for it: it decides by the list who is let in, and it reads every
+  question and every answer on the way, as the machine that runs the message server does. It keeps neither. The model is
+  its person's to give, a question reaches the phone only if it names the phone as that person's, and the phone lends
+  only while its app is open on the screen with lending switched on. But the phone cannot tell who asks: if the machine
+  with the page were taken over, it could hand the phone anybody's questions for as long as the phone lends. It would
+  get the answers, and nothing else of the phone.
+- **What lending from a phone tells others.** While a phone lends, every machine of the house hears that this person's
+  phone has a model to lend, and so that its app is open now. What the phone's own system keeps of what its model is
+  asked is for that system to say, not for Hermod.
+- **A phone that somebody else holds while it is unlocked.** `hermod phone remove` ends what it may do. Somebody who was
+  invited with a phone and has no other holds on that phone the key that is their identity in the house: for that phone,
+  `hermod put-out Kim --lost` ends what it may do.

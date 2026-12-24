@@ -1,188 +1,156 @@
 package org.wyrdsekai.hermod.nats;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import org.wyrdsekai.hermod.Mesh;
-import org.wyrdsekai.hermod.SignedGrant;
+import org.wyrdsekai.hermod.Cancel;
+import org.wyrdsekai.hermod.LocalDoor;
+import org.wyrdsekai.hermod.Reply;
 import org.wyrdsekai.hermod.TaskEnvelope;
-import org.wyrdsekai.hermod.TaskExecutor;
 
-import java.time.Instant;
-import java.util.Map;
-import java.util.Optional;
+import java.io.IOException;
 
-/**
- * The knock and the answer, on the wire. Hand-rolled DTOs (nullable
- * grant, no Optional in JSON) so the codec needs nothing beyond the
- * modules the server already ships. One request/reply per offer —
- * admission and result travel together, matching DoorProtocol.
- */
+/** A request, its answer and a cancel message on the wire, and the subjects they travel on. */
 public final class DoorWire {
 
     private DoorWire() {}
 
-    // ISO-8601 instants and lenient reads: phones (Kotlin) speak this wire
-    // too, and devices in one household update at different times.
-    static final ObjectMapper JSON = new ObjectMapper()
-        .registerModule(new JavaTimeModule())
-        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-        .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-        .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    /**
+     * Where a machine listens for requests.
+     *
+     * @param houseId   the house
+     * @param machineId the machine
+     * @return the subject
+     */
+    public static String doorSubject(String houseId, String machineId) { return "hermod3." + houseId + ".door." + machineId; }
 
     /**
-     * A task envelope as it travels. Mirrors {@link TaskEnvelope}, except the
-     * grant is nullable rather than an {@code Optional} — JSON has no Optional,
-     * and a null reads the same in every language on the wire.
+     * Where a machine listens for cancel messages. Not its door, so that one is heard while a request runs.
      *
-     * @param envelopeId      unique id for the task
-     * @param householdId     the mesh scope
-     * @param originDeviceId  who issued it
-     * @param taskType        what to do
-     * @param dataDomain      the data it touches, {@code "none"} if none
-     * @param capabilityClass the class a device must advertise to be eligible
-     * @param params          task parameters
-     * @param tokenBudget     upper bound on work
-     * @param issuedAt        when it was created
-     * @param expiresAt       when it goes stale
-     * @param grant           consent for the data domain; null when none is needed
-     * @param originSignature the origin's signature over the envelope
+     * @param houseId   the house
+     * @param machineId the machine
+     * @return the subject
      */
-    public record EnvelopeDto(
-        String envelopeId, String householdId, String originDeviceId,
-        String taskType, String dataDomain, String capabilityClass,
-        Map<String, String> params, long tokenBudget,
-        Instant issuedAt, Instant expiresAt,
-        SignedGrant grant,
-        byte[] originSignature) {
+    public static String cancelSubject(String houseId, String machineId) { return "hermod3." + houseId + ".cancel." + machineId; }
 
-        static EnvelopeDto of(TaskEnvelope e) {
-            return new EnvelopeDto(e.envelopeId(), e.householdId(), e.originDeviceId(),
-                e.taskType(), e.dataDomain(), e.capabilityClass(), e.params(),
-                e.tokenBudget(), e.issuedAt(), e.expiresAt(),
-                e.grant().orElse(null), e.originSignature());
-        }
-
-        TaskEnvelope toEnvelope() {
-            return new TaskEnvelope(envelopeId, householdId, originDeviceId, taskType,
-                dataDomain, capabilityClass, params, tokenBudget, issuedAt, expiresAt,
-                Optional.ofNullable(grant), originSignature);
-        }
+    /**
+     * Write a request.
+     *
+     * @param e the request
+     * @return JSON
+     * @throws IOException if it cannot be written
+     */
+    public static byte[] encodeEnvelope(TaskEnvelope e) throws IOException {
+        return Json.MAPPER.writeValueAsBytes(e);
     }
 
     /**
-     * The answer to one knock. Admission and result travel together, so
-     * {@code completed} says whether the device took the task at all, and
-     * {@code ok} says whether the work then succeeded.
+     * Read a request.
      *
-     * @param completed     true if the device admitted and ran the task
-     * @param ok            true if the run succeeded; meaningless when not completed
-     * @param output        the result, when it succeeded
-     * @param error         why the run failed, when it did
-     * @param declineReason why the device refused, when it did not complete
+     * @param json what arrived
+     * @return the request, not yet checked
+     * @throws IOException if it is not one
      */
-    public record AnswerDto(boolean completed, boolean ok, String output, String error, String declineReason) {
-
-        static AnswerDto of(Mesh.DoorProtocol.Outcome outcome) {
-            return switch (outcome) {
-                case Mesh.DoorProtocol.Completed c ->
-                    new AnswerDto(true, c.result().ok(), c.result().output(), c.result().error(), null);
-                case Mesh.DoorProtocol.Declined d ->
-                    new AnswerDto(false, false, null, null, d.reason());
-            };
-        }
-
-        Mesh.DoorProtocol.Outcome toOutcome(String envelopeId) {
-            if (!completed) {
-                return new Mesh.DoorProtocol.Declined(declineReason == null ? "declined" : declineReason);
-            }
-            return new Mesh.DoorProtocol.Completed(ok
-                ? TaskExecutor.TaskResult.ok(envelopeId, output == null ? "" : output)
-                : TaskExecutor.TaskResult.fail(envelopeId, error == null ? "" : error));
-        }
+    public static TaskEnvelope decodeEnvelope(byte[] json) throws IOException {
+        var e = Json.MAPPER.readValue(json, TaskEnvelope.class);
+        if (e == null) throw new IOException("not a request");
+        return e;
     }
 
     /**
-     * The subject one device's door listens on.
+     * Write an answer.
      *
-     * @param scopeId  the mesh scope
-     * @param deviceId the device whose door it is
-     * @return the subject to publish a knock to
+     * @param r the answer
+     * @return JSON
+     * @throws IOException if it cannot be written
      */
-    public static String doorSubject(String scopeId, String deviceId) {
-        return "hh." + scopeId + ".hermod.door." + deviceId;
+    public static byte[] encodeReply(Reply r) throws IOException { return Json.MAPPER.writeValueAsBytes(r); }
+
+    /**
+     * Read an answer. Whose it is has still to be checked, with {@link Reply#answers}.
+     *
+     * @param json what arrived
+     * @return the answer
+     * @throws IOException if it is not one
+     */
+    public static Reply decodeReply(byte[] json) throws IOException {
+        var r = Json.MAPPER.readValue(json, Reply.class);
+        if (r == null) throw new IOException("not an answer");
+        return r;
     }
 
     /**
-     * Encode a task for sending.
+     * Write a cancel message.
      *
-     * @param e the task to send
-     * @return the encoded envelope
-     * @throws Exception if it cannot be serialised
+     * @param c the message
+     * @return JSON
+     * @throws IOException if it cannot be written
      */
-    public static byte[] encodeEnvelope(TaskEnvelope e) throws Exception {
-        return JSON.writeValueAsBytes(EnvelopeDto.of(e));
+    public static byte[] encodeCancel(Cancel c) throws IOException { return Json.MAPPER.writeValueAsBytes(c); }
+
+    /**
+     * Write a piece of an answer.
+     *
+     * @param p the piece
+     * @return JSON
+     * @throws IOException if it cannot be written
+     */
+    public static byte[] encodePiece(org.wyrdsekai.hermod.Piece p) throws IOException { return Json.MAPPER.writeValueAsBytes(p); }
+
+    /**
+     * Read a piece of an answer.
+     *
+     * @param json as {@link #encodePiece} writes it
+     * @return the piece, not yet checked
+     * @throws IOException if it is not one
+     */
+    public static org.wyrdsekai.hermod.Piece decodePiece(byte[] json) throws IOException {
+        var p = Json.MAPPER.readValue(json, org.wyrdsekai.hermod.Piece.class);
+        if (p == null) throw new IOException("not a piece");
+        return p;
     }
 
     /**
-     * Decode a received task.
+     * Read a cancel message.
      *
-     * @param b the received bytes
-     * @return the task they encode
-     * @throws Exception if the bytes are not a valid envelope
+     * @param json what arrived
+     * @return the message, not yet checked
+     * @throws IOException if it is not one
      */
-    public static TaskEnvelope decodeEnvelope(byte[] b) throws Exception {
-        return JSON.readValue(b, EnvelopeDto.class).toEnvelope();
+    public static Cancel decodeCancel(byte[] json) throws IOException {
+        var c = Json.MAPPER.readValue(json, Cancel.class);
+        if (c == null) throw new IOException("not a cancel message");
+        return c;
     }
 
     /**
-     * Encode an outcome for sending back.
+     * The machine's side of one request: read it, put it to this machine's door, write the answer. What cannot be read
+     * is refused, in the same words whatever it was.
      *
-     * @param o the outcome to send back
-     * @return the encoded answer
-     * @throws Exception if it cannot be serialised
+     * @param request what arrived
+     * @param ownDoor this machine's door
+     * @return the signed answer, as JSON
      */
-    public static byte[] encodeAnswer(Mesh.DoorProtocol.Outcome o) throws Exception {
-        return JSON.writeValueAsBytes(AnswerDto.of(o));
-    }
+    public static byte[] answer(byte[] request, LocalDoor ownDoor) { return answer(request, ownDoor, null); }
 
     /**
-     * Decode a received answer.
+     * The same, and the pieces of the answer are sent on the way, if the request asks for them.
      *
-     * @param b          the received bytes
-     * @param envelopeId the task this answers, used to build the result
-     * @return the outcome they encode
-     * @throws Exception if the bytes are not a valid answer
+     * @param request the bytes that arrived
+     * @param ownDoor this machine's door
+     * @param pieces  carries one piece, as JSON, to where the answer goes; nothing when there is no way to
+     * @return the signed answer, as JSON
      */
-    public static Mesh.DoorProtocol.Outcome decodeAnswer(byte[] b, String envelopeId) throws Exception {
-        return JSON.readValue(b, AnswerDto.class).toOutcome(envelopeId);
-    }
-
-    /**
-     * The server side of one knock: decode the request, offer it to this
-     * device's door, encode whatever comes back.
-     *
-     * <p>A malformed knock is answered with a decline rather than an error.
-     * The origin then tries the next candidate, which is what it would do for
-     * any other refusal.</p>
-     *
-     * @param request the received knock
-     * @param ownDoor this device's door
-     * @return the encoded answer
-     */
-    public static byte[] answer(byte[] request, Mesh.DoorProtocol ownDoor) {
+    public static byte[] answer(byte[] request, LocalDoor ownDoor, java.util.function.Consumer<byte[]> pieces) {
+        TaskEnvelope envelope = null;
         try {
-            var envelope = decodeEnvelope(request);
-            return encodeAnswer(ownDoor.offer(envelope));
-        } catch (Exception e) {
-            try {
-                return encodeAnswer(new Mesh.DoorProtocol.Declined(
-                    "malformed knock: " + e.getMessage()));
-            } catch (Exception impossible) {
-                return new byte[0];
-            }
+            envelope = decodeEnvelope(request);
+        } catch (IOException | IllegalArgumentException e) {
+            // refused below
+        }
+        try {
+            return encodeReply(envelope == null ? ownDoor.unreadable() : ownDoor.answer(envelope, pieces == null ? null : p -> {
+                try { pieces.accept(encodePiece(p)); } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
+            }));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
     }
 }

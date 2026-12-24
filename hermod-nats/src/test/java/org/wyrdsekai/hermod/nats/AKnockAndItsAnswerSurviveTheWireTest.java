@@ -2,71 +2,87 @@ package org.wyrdsekai.hermod.nats;
 
 import org.junit.jupiter.api.Test;
 import org.wyrdsekai.hermod.AdmissionGate;
-import org.wyrdsekai.hermod.Mesh;
-import org.wyrdsekai.hermod.SignedGrant;
+import org.wyrdsekai.hermod.Cancel;
+import org.wyrdsekai.hermod.LocalDoor;
+import org.wyrdsekai.hermod.SigningKey;
+import org.wyrdsekai.hermod.Task;
 import org.wyrdsekai.hermod.TaskEnvelope;
-import org.wyrdsekai.hermod.TaskExecutor;
 
 import java.time.Instant;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Pins the door wire: envelopes (with and without grants) and answers round-trip; the server half is total. */
+/** Pins the door on the wire: requests with and without a loan, answers and refusals; whatever arrives gets an answer. */
 class AKnockAndItsAnswerSurviveTheWireTest {
 
-    private TaskEnvelope envelope(Optional<SignedGrant> grant) {
-        return new TaskEnvelope("e9", "hh1", "phone", "inference.chat", 
-            grant.isPresent() ? "photos" : "none", "llm.a1b",
-            Map.of("model", "m", "prompt", "p"), 64,
-            Instant.parse("2026-08-14T00:00:00Z"), Instant.parse("2026-08-14T00:01:00Z"),
-            grant, new byte[]{7});
+    private final SmallHouse house = new SmallHouse();
+
+    private TaskEnvelope envelope(Task t) {
+        return TaskEnvelope.seal(t, house.list.houseId(), house.me.id(), house.me, house.desk, house.box.id(), house.offer.id(), Instant.now());
     }
+
+    private static Task chat() { return Task.of("inference.chat", "model", "", Map.of("prompt", "p"), 64); }
+
+    private LocalDoor door(AdmissionGate gate) { return new LocalDoor(house.list.houseId(), house.box, gate, id -> java.util.Optional.of(house.offer), SmallHouse.echo("carried home ")); }
 
     @Test
     void anEnvelopeWithAGrantRoundTrips() throws Exception {
-        var grant = new SignedGrant("g1", "hh1", "photos", "node",
-            Instant.parse("2026-08-14T00:00:00Z"), Instant.parse("2026-08-14T01:00:00Z"),
-            "v3", new byte[]{9});
-        var e = envelope(Optional.of(grant));
+        var loan = house.add(house.loan(house.me), house.key);
+        var e = envelope(chat().reading(house.photos).with(loan));
         var back = DoorWire.decodeEnvelope(DoorWire.encodeEnvelope(e));
         assertEquals(e.envelopeId(), back.envelopeId());
-        assertEquals("photos", back.dataDomain());
-        assertEquals("g1", back.grant().orElseThrow().grantId());
+        assertEquals(house.photos.toString(), back.dataDomain());
+        assertEquals(java.util.List.of(loan), back.proof());
+        assertEquals("read", back.dataAccess());
     }
 
     @Test
     void aGrantlessEnvelopeRoundTripsWithEmptyOptional() throws Exception {
-        var back = DoorWire.decodeEnvelope(DoorWire.encodeEnvelope(envelope(Optional.empty())));
-        assertTrue(back.grant().isEmpty());
+        assertTrue(DoorWire.decodeEnvelope(DoorWire.encodeEnvelope(envelope(chat()))).proof().isEmpty());
     }
 
     @Test
     void theServerHalfAnswersAKnockEndToEnd() throws Exception {
-        TaskExecutor echo = new TaskExecutor() {
-            public boolean handles(String t) { return true; }
-            public TaskResult execute(TaskEnvelope e) { return TaskResult.ok(e.envelopeId(), "carried home"); }
-        };
-        var door = Mesh.local(e -> AdmissionGate.Decision.admit(), echo);
-        var reply = DoorWire.answer(DoorWire.encodeEnvelope(envelope(Optional.empty())), door);
-        var outcome = DoorWire.decodeAnswer(reply, "e9");
-        assertInstanceOf(Mesh.DoorProtocol.Completed.class, outcome);
-        assertEquals("carried home", ((Mesh.DoorProtocol.Completed) outcome).result().output());
+        var e = envelope(chat());
+        var reply = DoorWire.decodeReply(DoorWire.answer(DoorWire.encodeEnvelope(e), door(x -> AdmissionGate.Decision.admit())));
+        assertTrue(reply.answers(e, house.list, Instant.now()), "signed by the machine that was asked");
+        assertTrue(reply.admitted() && reply.ok());
+        assertEquals("carried home p", reply.output());
     }
 
     @Test
     void aRefusingDoorDeclinesOverTheWire() throws Exception {
-        var door = Mesh.closed("not charging");
-        var reply = DoorWire.answer(DoorWire.encodeEnvelope(envelope(Optional.empty())), door);
-        var outcome = DoorWire.decodeAnswer(reply, "e9");
-        assertEquals("not charging", ((Mesh.DoorProtocol.Declined) outcome).reason());
+        var e = envelope(chat());
+        var reply = DoorWire.decodeReply(DoorWire.answer(DoorWire.encodeEnvelope(e), door(x -> AdmissionGate.Decision.refuse("not charging"))));
+        assertTrue(reply.answers(e, house.list, Instant.now()), "a refusal is signed too");
+        assertFalse(reply.admitted());
+        assertEquals("not charging", reply.reason());
     }
 
     @Test
     void aMalformedKnockDeclinesInsteadOfExploding() throws Exception {
-        var reply = DoorWire.answer("not json".getBytes(), Mesh.closed("unused"));
-        var outcome = DoorWire.decodeAnswer(reply, "e9");
-        assertTrue(((Mesh.DoorProtocol.Declined) outcome).reason().startsWith("malformed knock"));
+        for (var bad : new String[]{"not json, but private", "", "null", "[]", "{}", "{\"version\":3}", "{\"params\":{\"a\":null}}"}) {
+            var reply = DoorWire.decodeReply(DoorWire.answer(bad.getBytes(), door(x -> AdmissionGate.Decision.admit())));
+            assertFalse(reply.admitted(), bad);
+            assertEquals("this is not a request", reply.reason(), "and nothing of it is repeated");
+            assertFalse(reply.answers(envelope(chat()), house.list, Instant.now()), "it answers no real request");
+        }
+    }
+
+    @Test
+    void aCancelRoundTrips() throws Exception {
+        var e = envelope(chat());
+        var c = DoorWire.decodeCancel(DoorWire.encodeCancel(Cancel.of(e, house.desk, Instant.now())));
+        assertEquals(e.envelopeId(), c.envelopeId());
+        assertEquals(64, c.signature().length);
+        for (var bad : new String[]{"null", "", "[]", "{}"}) {
+            assertThrows(Exception.class, () -> DoorWire.decodeCancel(bad.getBytes()), bad);
+            assertThrows(Exception.class, () -> DoorWire.decodeReply(bad.getBytes()), bad);
+            assertThrows(Exception.class, () -> NatsGossip.decode(bad.getBytes()), bad);
+        }
+        assertThrows(java.io.IOException.class, () -> RecordWire.decode("[null]".getBytes()));
+        assertThrows(java.io.IOException.class, () -> DoorWire.decodeCancel("null".getBytes()), "and not some other exception, which nobody would catch");
+        assertNotEquals(DoorWire.doorSubject("h", "m"), DoorWire.cancelSubject("h", "m"));
     }
 }

@@ -9,3 +9,9 @@ hermod-nats and hermod-node include software developed at:
 - jnats (Apache 2.0) — https://github.com/nats-io/nats.java
 - Jackson (Apache 2.0) — https://github.com/FasterXML/jackson
 - SLF4J (MIT License) — https://www.slf4j.org
+
+hermod-phone is written in Kotlin and includes software developed at:
+- Kotlin and kotlinx.serialization (Apache 2.0) — https://kotlinlang.org
+
+hermod-node includes the English word list of BIP-39 (MIT License) — https://github.com/bitcoin/bips
+and the QR code generator of Project Nayuki (MIT License) — https://www.nayuki.io/page/qr-code-generator-library

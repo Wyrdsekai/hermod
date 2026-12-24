@@ -1,0 +1,58 @@
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\DirectX
+    (Default)    REG_DWORD    0x1
+    DxDbVersion    REG_SZ    1.9.4
+    MinFeatureLevel    REG_DWORD    0xc100
+    MaxFeatureLevel    REG_DWORD    0xc100
+    D3D12MinFeatureLevel    REG_DWORD    0xc100
+    D3D12MaxFeatureLevel    REG_DWORD    0xc100
+    MaxDedicatedVideoMemory    REG_QWORD    0xbe5cf000
+    InstalledVersion    REG_BINARY    0000000900000000
+    Version    REG_SZ    4.09.00.0904
+    DxDbUninstallFodReason    REG_DWORD    0x1
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\DirectX\{43B37AA0-030E-11F1-9A8D-806E6F6E6963}
+    DriverVersion    REG_QWORD    0x20000052212720
+    UMDVersion    REG_QWORD    0x20000052212720
+    AdapterType    REG_DWORD    0x232b
+    SchemaVersion    REG_DWORD    0x2
+    Description    REG_SZ    AMD Radeon(TM) Graphics
+    AdapterLuid    REG_QWORD    0xe007
+    VendorId    REG_DWORD    0x1002
+    DeviceId    REG_DWORD    0x1681
+    DedicatedVideoMemory    REG_QWORD    0xbe5cf000
+    DedicatedSystemMemory    REG_QWORD    0x0
+    SharedSystemMemory    REG_QWORD    0x197da6000
+    MaxD3D11FeatureLevel    REG_DWORD    0xc100
+    MaxD3D12FeatureLevel    REG_DWORD    0xc100
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\DirectX\{677DDC09-9540-11F0-9A7F-806E6F6E6963}
+    DriverVersion    REG_QWORD    0xa000065f42808
+    UMDVersion    REG_QWORD    0xa000065f42808
+    AdapterType    REG_DWORD    0x106
+    SchemaVersion    REG_DWORD    0x2
+    Description    REG_SZ    Microsoft Basic Render Driver
+    AdapterLuid    REG_QWORD    0xdf5f
+    VendorId    REG_DWORD    0x1414
+    DeviceId    REG_DWORD    0x8c
+    DedicatedVideoMemory    REG_QWORD    0x0
+    DedicatedSystemMemory    REG_QWORD    0x0
+    SharedSystemMemory    REG_QWORD    0x197da6000
+    MaxD3D11FeatureLevel    REG_DWORD    0xc100
+    MaxD3D12FeatureLevel    REG_DWORD    0xc100
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\DirectX\{677DDC0B-9540-11F0-9A7F-806E6F6E6963}
+    DriverVersion    REG_QWORD    0xa000065f42808
+    UMDVersion    REG_QWORD    0xa000065f42808
+    AdapterType    REG_DWORD    0x105
+    SchemaVersion    REG_DWORD    0x2
+    Description    REG_SZ    Microsoft Basic Render Driver
+    AdapterLuid    REG_QWORD    0xdf9a
+    VendorId    REG_DWORD    0x1414
+    DeviceId    REG_DWORD    0x8c
+    DedicatedVideoMemory    REG_QWORD    0x0
+    DedicatedSystemMemory    REG_QWORD    0x0
+    SharedSystemMemory    REG_QWORD    0x197da6000
+    MaxD3D11FeatureLevel    REG_DWORD    0xc100
+    MaxD3D12FeatureLevel    REG_DWORD    0xc100
+

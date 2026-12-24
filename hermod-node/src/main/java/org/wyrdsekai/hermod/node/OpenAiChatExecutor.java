@@ -1,7 +1,7 @@
 package org.wyrdsekai.hermod.node;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.wyrdsekai.hermod.TaskEnvelope;
+import org.wyrdsekai.hermod.Job;
 import org.wyrdsekai.hermod.TaskExecutor;
 
 import java.net.URI;
@@ -12,15 +12,18 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The reference executor for a standalone compute node: runs
  * {@code inference.chat} envelopes against any OpenAI-compatible
  * chat-completions endpoint (llama.cpp server, vLLM, Ollama, SGLang…).
  *
- * <p>Envelope params, mirroring the wyrdsekai wire shape so nodes and
- * zones interoperate: {@code model}, {@code prompt}, optional
- * {@code system}. Output is the assistant message content.</p>
+ * <p>Params: {@code prompt}, optional {@code system}. The model is the one the offer names, and nothing a request
+ * says gets it another: a param {@code model} that differs is a failure. The output is the assistant's message. The
+ * request's token budget is passed on as {@code max_tokens}, so the model stops where the door was told it would.</p>
  *
  * <p>{@code inference.chat.full} (a serialized tool-carrying request)
  * is deliberately NOT handled here — that shape belongs to platforms
@@ -35,20 +38,17 @@ public final class OpenAiChatExecutor implements TaskExecutor {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final String baseUrl;
-    private final String defaultModel;
     private final HttpClient http;
     private final Duration timeout;
 
     /**
      * An executor that runs chat tasks against an OpenAI-compatible endpoint.
      *
-     * @param baseUrl      the endpoint, e.g. {@code http://127.0.0.1:8200}
-     * @param defaultModel model to use when a task names none
-     * @param timeout      how long to wait before giving up on a request
+     * @param baseUrl the endpoint, e.g. {@code http://127.0.0.1:8200}
+     * @param timeout how long to wait before giving up on a request
      */
-    public OpenAiChatExecutor(String baseUrl, String defaultModel, Duration timeout) {
+    public OpenAiChatExecutor(String baseUrl, Duration timeout) {
         this.baseUrl = baseUrl.replaceAll("/v1/?$", "").replaceAll("/$", "");
-        this.defaultModel = defaultModel;
         this.timeout = timeout != null ? timeout : Duration.ofSeconds(120);
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     }
@@ -59,7 +59,13 @@ public final class OpenAiChatExecutor implements TaskExecutor {
     }
 
     @Override
-    public TaskResult execute(TaskEnvelope envelope) {
+    public TaskResult execute(Job job) {
+        var envelope = job.request();
+        var model = job.offer().what();
+        if (envelope.tokenBudget() <= 0) return TaskResult.fail(envelope.envelopeId(), "a chat needs a token budget");
+        if (!envelope.params().getOrDefault("model", model).equals(model)) {
+            return TaskResult.fail(envelope.envelopeId(), "this offer is another model");
+        }
         try {
             var params = envelope.params();
             var messages = new ArrayList<Map<String, String>>();
@@ -71,9 +77,9 @@ public final class OpenAiChatExecutor implements TaskExecutor {
                 "content", params.getOrDefault("prompt", "")));
 
             var body = new LinkedHashMap<String, Object>();
-            var model = params.getOrDefault("model", defaultModel);
-            body.put("model", model == null || model.isBlank() ? "default" : model);
+            body.put("model", model);
             body.put("messages", messages);
+            body.put("max_tokens", envelope.tokenBudget());
 
             var request = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/v1/chat/completions"))
@@ -82,7 +88,9 @@ public final class OpenAiChatExecutor implements TaskExecutor {
                 .POST(HttpRequest.BodyPublishers.ofString(
                     MAPPER.writeValueAsString(body)))
                 .build();
-            var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            var call = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            job.onCancel(() -> call.cancel(true)); // closes the connection; a model server stops writing when nobody reads
+            var response = call.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (response.statusCode() != 200) {
                 return TaskResult.fail(envelope.envelopeId(),
                     "inference endpoint returned " + response.statusCode());
@@ -94,9 +102,13 @@ public final class OpenAiChatExecutor implements TaskExecutor {
                     "inference endpoint returned an empty completion");
             }
             return TaskResult.ok(envelope.envelopeId(), content);
+        } catch (CancellationException e) {
+            return TaskResult.fail(envelope.envelopeId(), "cancelled");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof CancellationException) return TaskResult.fail(envelope.envelopeId(), "cancelled");
+            return TaskResult.fail(envelope.envelopeId(), "the inference endpoint failed: " + e.getCause().getClass().getSimpleName());
         } catch (Exception e) {
-            return TaskResult.fail(envelope.envelopeId(),
-                "executor error: " + e.getMessage());
+            return TaskResult.fail(envelope.envelopeId(), "the inference endpoint failed: " + e.getClass().getSimpleName());
         }
     }
 }

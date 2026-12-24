@@ -1,0 +1,188 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		A0A4E9983D3E62BAD8DE78C8 = {isa = PBXBuildFile; fileRef = 49CB9404C553CE3091554B42; };
+		7413C18C01BF22405DF4BEC4 = {isa = PBXBuildFile; fileRef = 21753D377AD7D6FF41BCD711; };
+		5A0D3E6B1C2F4A7E9B8D6C41 = {isa = PBXBuildFile; fileRef = 8C4E2A9D7F1B4C63A5E0D2B7; };
+		26131D7E53B19F869A169A12 = {isa = PBXBuildFile; fileRef = B759B8BCCAD59A44F08E2941; };
+		2E9CE9A710C2D24788DBD5BE = {isa = PBXBuildFile; fileRef = ED4B1C6FC642AA6F59C057BA; };
+		910AF517AB4ACE617E4C0273 = {isa = PBXContainerItemProxy; containerPortal = EEB5BD557817EB5BF7A5A019; proxyType = 1; remoteGlobalIDString = B929934C982E862A1EA6D2C1; remoteInfo = Hermod; };
+		49CB9404C553CE3091554B42 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermodApp.swift; sourceTree = "<group>"; };
+		21753D377AD7D6FF41BCD711 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keys.swift; sourceTree = "<group>"; };
+		8C4E2A9D7F1B4C63A5E0D2B7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnModel.swift; sourceTree = "<group>"; };
+		B759B8BCCAD59A44F08E2941 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Page.swift; sourceTree = "<group>"; };
+		ED4B1C6FC642AA6F59C057BA = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalkThrough.swift; sourceTree = "<group>"; };
+		1B4B3C7A8F0668F3B4CFFC00 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		43E9637EBB87EA63763BDD5E = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hermod.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B916EA788A9A5C9DC9A0DD27 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HermodUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6D045B66E9B3CA91A346CF3A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+			); runOnlyForDeploymentPostprocessing = 0; };
+		D2381FE036FDB79CB4C1662F = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+			); runOnlyForDeploymentPostprocessing = 0; };
+		1C0FDE5C4D654A55B4ED0653 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+			); runOnlyForDeploymentPostprocessing = 0; };
+		433536763E431536AF3D2EF2 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+			); runOnlyForDeploymentPostprocessing = 0; };
+		E33C0F100E26570DB429BDA4 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+				A0A4E9983D3E62BAD8DE78C8,
+				7413C18C01BF22405DF4BEC4,
+				5A0D3E6B1C2F4A7E9B8D6C41,
+				26131D7E53B19F869A169A12,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		94C1E915FF2A5DF3DA58A6BB = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+				2E9CE9A710C2D24788DBD5BE,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		A570C3C0EB25CD7C52CAEA88 = {isa = PBXGroup; children = (
+				70C1135093B60D4BF71F172A,
+				B1C000D18AAF81E7CAE31607,
+				CB54115E130B6646A43921C6,
+			); sourceTree = "<group>"; };
+		70C1135093B60D4BF71F172A = {isa = PBXGroup; children = (
+				49CB9404C553CE3091554B42,
+				21753D377AD7D6FF41BCD711,
+				8C4E2A9D7F1B4C63A5E0D2B7,
+				B759B8BCCAD59A44F08E2941,
+				1B4B3C7A8F0668F3B4CFFC00,
+			); path = Hermod; sourceTree = "<group>"; };
+		B1C000D18AAF81E7CAE31607 = {isa = PBXGroup; children = (
+				ED4B1C6FC642AA6F59C057BA,
+			); path = HermodUITests; sourceTree = "<group>"; };
+		CB54115E130B6646A43921C6 = {isa = PBXGroup; children = (
+				43E9637EBB87EA63763BDD5E,
+				B916EA788A9A5C9DC9A0DD27,
+			); name = Products; sourceTree = "<group>"; };
+		B929934C982E862A1EA6D2C1 = {isa = PBXNativeTarget; buildConfigurationList = DECD38570113F2A9B9D53A87; buildPhases = (
+				E33C0F100E26570DB429BDA4,
+				6D045B66E9B3CA91A346CF3A,
+				D2381FE036FDB79CB4C1662F,
+			); buildRules = (
+			); dependencies = (
+			); name = Hermod; productName = Hermod; productReference = 43E9637EBB87EA63763BDD5E; productType = "com.apple.product-type.application"; };
+		0B443503AB952272DC528068 = {isa = PBXNativeTarget; buildConfigurationList = 2207E724BCB76E7C16FF879F; buildPhases = (
+				94C1E915FF2A5DF3DA58A6BB,
+				1C0FDE5C4D654A55B4ED0653,
+				433536763E431536AF3D2EF2,
+			); buildRules = (
+			); dependencies = (
+				5E0188C3AA9E5EF3D31E28F5,
+			); name = HermodUITests; productName = HermodUITests; productReference = B916EA788A9A5C9DC9A0DD27; productType = "com.apple.product-type.bundle.ui-testing"; };
+		5E0188C3AA9E5EF3D31E28F5 = {isa = PBXTargetDependency; target = B929934C982E862A1EA6D2C1; targetProxy = 910AF517AB4ACE617E4C0273; };
+		EEB5BD557817EB5BF7A5A019 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2600; TargetAttributes = {B929934C982E862A1EA6D2C1 = {CreatedOnToolsVersion = 26.0; }; 0B443503AB952272DC528068 = {CreatedOnToolsVersion = 26.0; TestTargetID = B929934C982E862A1EA6D2C1; }; }; }; buildConfigurationList = 0B2413D037EDB987552D4FBD; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (
+				en,
+				Base,
+			); mainGroup = A570C3C0EB25CD7C52CAEA88; productRefGroup = CB54115E130B6646A43921C6; projectDirPath = ""; projectRoot = ""; targets = (
+				B929934C982E862A1EA6D2C1,
+				0B443503AB952272DC528068,
+			); };
+		B989E28B7902215D139B1941 = {isa = XCBuildConfiguration; buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+				"HERMOD_TARGET[sdk=iphonesimulator*]" = iosSimulatorArm64;
+				"HERMOD_TARGET[sdk=iphoneos*]" = iosArm64;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			}; name = Debug; };
+		C24A595EDD9EF37BC576C10F = {isa = XCBuildConfiguration; buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+				"HERMOD_TARGET[sdk=iphonesimulator*]" = iosSimulatorArm64;
+				"HERMOD_TARGET[sdk=iphoneos*]" = iosArm64;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			}; name = Release; };
+		B861C6772D1A687393DA221D = {isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.3.0;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Hermod/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Hermod;
+				INFOPLIST_KEY_NSCameraUsageDescription = "To read the code that somebody of the house shows.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "To reach the machine of the house that serves the page.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = org.wyrdsekai.hermod.phone.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../build/bin/$(HERMOD_TARGET)/debugFramework";
+				OTHER_LDFLAGS = "$(inherited) -framework HermodPhone";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			}; name = Debug; };
+		910EC95B1001981B458ADC0D = {isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.3.0;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.wyrdsekai.hermod.phone.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Hermod;
+			}; name = Debug; };
+		1C175555F1A2B79AAEB36348 = {isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.3.0;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Hermod/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Hermod;
+				INFOPLIST_KEY_NSCameraUsageDescription = "To read the code that somebody of the house shows.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "To reach the machine of the house that serves the page.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = org.wyrdsekai.hermod.phone.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				FRAMEWORK_SEARCH_PATHS = "$(SRCROOT)/../build/bin/$(HERMOD_TARGET)/debugFramework";
+				OTHER_LDFLAGS = "$(inherited) -framework HermodPhone";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			}; name = Release; };
+		EFC91D923F26CD08577E9398 = {isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.3.0;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.wyrdsekai.hermod.phone.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Hermod;
+			}; name = Release; };
+		0B2413D037EDB987552D4FBD = {isa = XCConfigurationList; buildConfigurations = (
+				B989E28B7902215D139B1941,
+				C24A595EDD9EF37BC576C10F,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		DECD38570113F2A9B9D53A87 = {isa = XCConfigurationList; buildConfigurations = (
+				B861C6772D1A687393DA221D,
+				1C175555F1A2B79AAEB36348,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		2207E724BCB76E7C16FF879F = {isa = XCConfigurationList; buildConfigurations = (
+				910EC95B1001981B458ADC0D,
+				EFC91D923F26CD08577E9398,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+	};
+	rootObject = EEB5BD557817EB5BF7A5A019;
+}

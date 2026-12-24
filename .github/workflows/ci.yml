@@ -12,10 +12,25 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request ends the run of the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every test runs on every push, and the whole run is meant to be over in ten
+# minutes. Nearly all of the time is the tests of hermod-node: twenty minutes
+# one after the other, against under one minute for everything else. So they
+# run in ten parts, each on a machine of its own, and everything else runs
+# beside them. Every test class is in exactly one part
+# (./gradlew :hermod-node:testParts shows them; hermod-node/build.gradle.kts
+# says how they are dealt out).
 jobs:
   build:
+    name: build, and all tests but hermod-node's (Java ${{ matrix.java-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         java-version: ["21", "25"]
     steps:
@@ -24,10 +39,29 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
+          cache: gradle
       - name: Build & test
-        run: ./gradlew build
+        run: ./gradlew build -x :hermod-node:test
       # `build` already runs it via `check`, but naming it here means a failure
       # reads as what it is -- hermod-core acquired a dependency -- instead of
       # as an anonymous failing task.
       - name: hermod-core has no dependencies
         run: ./gradlew :hermod-core:checkNoDependencies
+
+  node:
+    name: hermod-node's tests, part ${{ matrix.shard }} of 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: Test
+        run: ./gradlew :hermod-node:test -Pshards=10 -Pshard=${{ matrix.shard }}

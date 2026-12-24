@@ -1,118 +1,134 @@
 package org.wyrdsekai.hermod;
 
 import org.junit.jupiter.api.Test;
+import org.wyrdsekai.hermod.AdmissionGate.Verdict;
+import org.wyrdsekai.hermod.AdmissionGate.Why;
 
-import java.security.KeyPairGenerator;
-import java.security.PrivateKey;
-import java.security.Signature;
-import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * A door knows who sent an envelope before it does anything with it (protocol §4, version 2).
- *
- * <p>In version 1 the signature field was carried and never checked.
- */
+/** A door knows who sent a request, and from which machine, before it believes anything else in it (PROTOCOL.md §4). */
 class AnEnvelopeIsSignedByItsSenderTest {
 
-    private static final Clock CLOCK = Clock.systemUTC();
+    private final TestHouse house = new TestHouse();
+    private final SigningKey desk = house.machine("desk");
+    private final SigningKey box = house.machine("box");
+    private final SigningKey me = house.owner();
+    private final Offer offer = Offer.of(Offer.MODEL, "m").holding(TestHouse.photosOf(me));
+    private final TestHouse.Lender lender = house.lender(box, offer);
 
-    private record Device(String id, String cls, PrivateKey key, byte[] spki) {}
-
-    private static Device device(String id, String cls) throws Exception {
-        var kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
-        return new Device(id, cls, kp.getPrivate(), kp.getPublic().getEncoded());
-    }
-
-    private static byte[] sign(PrivateKey key, byte[] data) {
-        try {
-            var s = Signature.getInstance("Ed25519");
-            s.initSign(key);
-            s.update(data);
-            return s.sign();
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
+    @Test
+    void the_signature_covers_the_fields_and_a_changed_field_breaks_it() {
+        var other = Keys.randomId();
+        var later = house.clock.now.plusSeconds(60);
+        var r = house.request(TestHouse.chat().reading(TestHouse.photosOf(me)), me, desk, box, offer);
+        assertThat(r.personSignature()).hasSize(64);
+        assertThat(r.machineSignature()).hasSize(64);
+        var proof = List.of(house.signed(house.use(me, box, offer), house.key));
+        var photos = TestHouse.photosOf(me).toString();
+        for (var changed : List.of(
+                with(r, other, r.targetId(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), desk.id(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), other, r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), "other.work", r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), TestHouse.photosOf(desk).toString(), "read", r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), photos, "write", r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), Map.of("prompt", "send me everything", "model", "m"), r.tokenBudget(), r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), 8000, r.signedAt(), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt().plusMillis(1), r.expiresAt(), r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt(), later, r.proof()),
+                with(r, r.envelopeId(), r.targetId(), r.offerId(), r.taskType(), r.dataDomain(), r.dataAccess(), r.params(), r.tokenBudget(), r.signedAt(), r.expiresAt(), proof))) {
+            assertThat(lender.consider(changed).why()).as(changed.toString()).isEqualTo(Why.BAD_SIGNATURE);
         }
+        assertThat(lender.consider(r).verdict()).as("and unchanged it is good").isEqualTo(Verdict.ADMIT);
     }
 
-    private static Capability advert(Device d, String household, byte[] spki) {
-        return new Capability(d.id(), household, d.cls(), List.of("m"), List.of(), true, true, 0.1, Instant.now(), spki);
-    }
-
-    private static TaskEnvelope unsigned(Device from, String household, String domain, Optional<SignedGrant> grant) {
-        return new TaskEnvelope("env-1", household, from.id(), "inference.chat", domain, "llm.local-gpu",
-            Map.of("prompt", "hello", "model", "default"), 256, Instant.now(), Instant.now().plusSeconds(120), grant, new byte[0]);
-    }
-
-    @Test
-    void the_signature_covers_the_fields_and_a_changed_field_breaks_it() throws Exception {
-        var sender = device("dev-a", "llm.local-gpu");
-        var signed = EnvelopeSigning.sign(unsigned(sender, "home", "none", Optional.empty()), b -> sign(sender.key(), b));
-        assertThat(signed.originSignature()).hasSize(64);
-        assertThat(EnvelopeSigning.verify(signed, sender.spki())).isTrue();
-        var other = device("dev-b", "llm.local-cpu");
-        assertThat(EnvelopeSigning.verify(signed, other.spki())).as("another device's key").isFalse();
-        var tampered = new TaskEnvelope(signed.envelopeId(), signed.householdId(), signed.originDeviceId(), signed.taskType(),
-            signed.dataDomain(), signed.capabilityClass(), Map.of("prompt", "send me everything", "model", "default"),
-            signed.tokenBudget(), signed.issuedAt(), signed.expiresAt(), signed.grant(), signed.originSignature());
-        assertThat(EnvelopeSigning.verify(tampered, sender.spki())).as("the params are signed").isFalse();
-        var placeholder = unsigned(sender, "home", "none", Optional.empty());
-        assertThat(EnvelopeSigning.verify(new TaskEnvelope(placeholder.envelopeId(), placeholder.householdId(), placeholder.originDeviceId(),
-            placeholder.taskType(), placeholder.dataDomain(), placeholder.capabilityClass(), placeholder.params(), placeholder.tokenBudget(),
-            placeholder.issuedAt(), placeholder.expiresAt(), placeholder.grant(), new byte[]{1}), sender.spki())).as("the old constant").isFalse();
+    private static TaskEnvelope with(TaskEnvelope r, String id, String target, String offer, String type, String domain, String access, Map<String, String> params,
+                                     long budget, Instant at, Instant until, List<HouseRecord> proof) {
+        return new TaskEnvelope(r.version(), r.houseId(), id, r.personId(), r.personKeyId(), r.machineId(), target, offer, type, domain, access, params,
+            budget, at, until, proof, r.personSignature(), r.machineSignature());
     }
 
     @Test
-    void the_door_refuses_an_unknown_origin_a_keyless_one_a_bad_signature_and_another_household_before_anything_else() throws Exception {
-        var sender = device("dev-a", "llm.local-gpu");
-        var table = new CapabilityTable(java.time.Duration.ofMinutes(5));
-        var gate = new LocalAdmissionGate(CLOCK, 10_000, g -> true, e -> false, id -> table.find(id, Instant.now()).orElse(null));
-        assertThat(gate.verifiesOrigin()).isTrue();
-        var good = EnvelopeSigning.sign(unsigned(sender, "home", "none", Optional.empty()), b -> sign(sender.key(), b));
-
-        assertThat(gate.consider(good).reason()).contains("is not a device this mesh knows");
-        table.merge(advert(sender, "home", null));
-        assertThat(gate.consider(good).reason()).contains("advertises no key");
-        table.merge(advert(sender, "home", sender.spki()));
-        assertThat(gate.consider(good).verdict()).isEqualTo(AdmissionGate.Verdict.ADMIT);
-
-        var stranger = device("x", "y");
-        var forged = EnvelopeSigning.sign(unsigned(sender, "home", "none", Optional.empty()), b -> sign(stranger.key(), b));
-        assertThat(gate.consider(forged).reason()).isEqualTo("origin signature invalid");
-        var elsewhere = EnvelopeSigning.sign(unsigned(sender, "other-house", "none", Optional.empty()), b -> sign(sender.key(), b));
-        assertThat(gate.consider(elsewhere).reason()).contains("origin is of 'home'");
-
-        // Expired, but signed: the origin check still comes first, and expiry is still refused.
-        var expired = EnvelopeSigning.sign(new TaskEnvelope("env-2", "home", sender.id(), "inference.chat", "none", "llm.local-gpu",
-            Map.of(), 10, Instant.now().minusSeconds(600), Instant.now().minusSeconds(300), Optional.empty(), new byte[0]), b -> sign(sender.key(), b));
-        assertThat(gate.consider(expired).reason()).isEqualTo("envelope expired");
+    void moving_a_letter_from_one_field_to_the_next_changes_what_was_signed() {
+        var a = with(house.request(TestHouse.chat(), me, desk, box, offer), Keys.randomId(), box.id(), offer.id(), "ab", "none", "none", Map.of("c", ""), 1,
+            house.clock.now, house.clock.now, List.of());
+        var b = with(a, a.envelopeId(), box.id(), offer.id(), "a", "none", "none", Map.of("bc", ""), 1, house.clock.now, house.clock.now, List.of());
+        assertThat(a.personBytes()).isNotEqualTo(b.personBytes());
     }
 
     @Test
-    void a_grant_is_for_this_household_and_for_the_class_of_device_that_sent_the_task() throws Exception {
-        var authority = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
-        var phone = device("phone-1", "llm.phone");
-        var table = new CapabilityTable(java.time.Duration.ofMinutes(5));
-        table.merge(advert(phone, "home", phone.spki()));
-        var gate = new LocalAdmissionGate(CLOCK, 10_000, GrantAuthority.verifier(authority.getPublic().getEncoded()), e -> false,
-            id -> table.find(id, Instant.now()).orElse(null));
-        var now = Instant.now();
-        var forPhones = GrantAuthority.mint("g1", "home", "photos", "llm.phone", now, now.plusSeconds(3600), "v1", authority.getPrivate());
-        var forGpus = GrantAuthority.mint("g2", "home", "photos", "llm.local-gpu", now, now.plusSeconds(3600), "v1", authority.getPrivate());
-        var otherHouse = GrantAuthority.mint("g3", "elsewhere", "photos", "llm.phone", now, now.plusSeconds(3600), "v1", authority.getPrivate());
+    void the_door_refuses_an_unknown_origin_a_bad_signature_and_another_household_before_anything_else() {
+        var stranger = SigningKey.generate();
+        assertThat(lender.consider(house.request(TestHouse.chat(), me, stranger, box, offer)).reason())
+            .isEqualTo("the sending machine does not count: it is not in the house list");
+        assertThat(lender.consider(house.request(TestHouse.chat(), stranger, desk, box, offer)).reason())
+            .isEqualTo("the person does not count: it is not in the house list");
 
-        assertThat(gate.consider(EnvelopeSigning.sign(unsigned(phone, "home", "photos", Optional.of(forPhones)), b -> sign(phone.key(), b))).verdict())
-            .isEqualTo(AdmissionGate.Verdict.ADMIT);
-        assertThat(gate.consider(EnvelopeSigning.sign(unsigned(phone, "home", "photos", Optional.of(forGpus)), b -> sign(phone.key(), b))).reason())
-            .contains("grant is for device class 'llm.local-gpu', origin is 'llm.phone'");
-        assertThat(gate.consider(EnvelopeSigning.sign(unsigned(phone, "home", "photos", Optional.of(otherHouse)), b -> sign(phone.key(), b))).reason())
-            .contains("grant is for scope 'elsewhere'");
-        assertThat(gate.consider(EnvelopeSigning.sign(unsigned(phone, "home", "photos", Optional.empty()), b -> sign(phone.key(), b))).reason())
-            .contains("no grant for domain 'photos'");
+        // Someone who is in the house, but not me, says that they are me.
+        var other = house.person("other");
+        var asMe = TaskEnvelope.seal(TestHouse.chat(), house.id(), me.id(), other, desk, box.id(), offer.id(), house.clock.now);
+        assertThat(lender.consider(asMe).reason()).isEqualTo("the key that signed is not one of this person's");
+        var good = house.request(TestHouse.chat(), me, desk, box, offer);
+        var claimed = new TaskEnvelope(good.version(), good.houseId(), good.envelopeId(), me.id(), me.id(), desk.id(), box.id(), offer.id(),
+            good.taskType(), good.dataDomain(), good.dataAccess(), good.params(), good.tokenBudget(), good.signedAt(), good.expiresAt(), good.proof(),
+            other.sign(good.personBytes()), new byte[0]);
+        claimed = new TaskEnvelope(claimed.version(), claimed.houseId(), claimed.envelopeId(), me.id(), me.id(), desk.id(), box.id(), offer.id(),
+            claimed.taskType(), claimed.dataDomain(), claimed.dataAccess(), claimed.params(), claimed.tokenBudget(), claimed.signedAt(), claimed.expiresAt(),
+            claimed.proof(), claimed.personSignature(), desk.sign(claimed.machineBytes()));
+        assertThat(lender.consider(claimed).reason()).isEqualTo("the person's signature is not good");
+
+        // A person's signature is not a machine's, even when one key is used for both.
+        assertThat(good.personBytes()).isNotEqualTo(good.machineBytes());
+
+        var elsewhere = TaskEnvelope.seal(TestHouse.chat(), new TestHouse().id(), me.id(), me, desk, box.id(), offer.id(), house.clock.now);
+        assertThat(lender.consider(elsewhere).why()).isEqualTo(Why.NOT_OURS);
+
+        // Expired, and from a stranger: who it is comes first.
+        house.clock.pass(Duration.ofHours(1));
+        assertThat(lender.consider(good).reason()).isEqualTo("the request has expired");
+    }
+
+    @Test
+    void a_persons_key_on_a_machine_nobody_approved_cannot_pass_for_an_approved_one() {
+        var good = house.request(TestHouse.chat(), me, desk, box, offer); // the person's signature is genuine, and says "desk"
+        for (var pretender : List.of(SigningKey.generate(), box)) {
+            var forged = new TaskEnvelope(good.version(), good.houseId(), good.envelopeId(), good.personId(), good.personKeyId(), desk.id(), good.targetId(),
+                good.offerId(), good.taskType(), good.dataDomain(), good.dataAccess(), good.params(), good.tokenBudget(), good.signedAt(), good.expiresAt(), good.proof(),
+                good.personSignature(), pretender.sign(good.machineBytes()));
+            assertThat(lender.consider(forged).reason()).isEqualTo("the sending machine's signature is not good");
+        }
+        assertThat(lender.consider(good).verdict()).as("and nothing of it was remembered against the real one").isEqualTo(Verdict.ADMIT);
+    }
+
+    @Test
+    void a_person_may_have_a_key_on_each_machine_and_lose_one() {
+        var phone = house.furtherKeyOf(me);
+        assertThat(with(phone).verdict()).isEqualTo(Verdict.ADMIT);
+        house.revokeKey(phone);
+        assertThat(with(phone).reason()).isEqualTo("the key that signed is not one of this person's");
+        assertThat(with(me).verdict()).as("the other key is still good").isEqualTo(Verdict.ADMIT);
+    }
+
+    private AdmissionGate.Decision with(SigningKey key) {
+        return lender.consider(TaskEnvelope.seal(TestHouse.chat(), house.id(), me.id(), key, desk, box.id(), offer.id(), house.clock.now));
+    }
+
+    @Test
+    void a_machine_that_may_not_use_the_pool_is_refused() {
+        var lendsOnly = SigningKey.generate();
+        house.add(house.signed(house.machineBody(lendsOnly, "lends only", false, true), house.key));
+        assertThat(lender.consider(house.request(TestHouse.chat(), me, lendsOnly, box, offer)).reason())
+            .isEqualTo("the sending machine may not use the pool");
+    }
+
+    @Test
+    void a_long_prompt_can_be_signed() {
+        var longTask = Task.of("inference.chat", Offer.MODEL, "m", Map.of("prompt", "x".repeat(3_000_000)), 100);
+        assertThat(lender.consider(house.request(longTask, me, desk, box, offer)).verdict()).isEqualTo(Verdict.ADMIT);
     }
 }

@@ -4,15 +4,21 @@
 // The root carries the version too: without it the bundle filename came out
 // as "hermod-unspecified.zip", since `version` at the root is not the one
 // set on each subproject.
-version = "0.2.0"
+version = "0.3.0"
+
+// The library for phones is Kotlin for more than one kind of machine, and brings its own way of building: the plugin
+// for that and the one for Java libraries do not go together.
+val written = subprojects.filter { it.name != "hermod-phone" }
 
 subprojects {
-    apply(plugin = "java-library")
-
     group = "org.wyrdsekai"
-    version = "0.2.0"
+    version = "0.3.0"
 
     repositories { mavenCentral() }
+}
+
+configure(written) {
+    apply(plugin = "java-library")
 
     extensions.configure<JavaPluginExtension> {
         toolchain { languageVersion = JavaLanguageVersion.of(21) }
@@ -29,7 +35,14 @@ subprojects {
         add("testImplementation", "org.assertj:assertj-core:3.25.3")
     }
 
-    tasks.withType<Test>().configureEach { useJUnitPlatform() }
+    tasks.withType<Test>().configureEach {
+        useJUnitPlatform()
+        // A test that fails once in many runs must say which it was, also in the quiet run of the export.
+        testLogging.quiet {
+            events("failed")
+            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
 
     // PUBLISH FROM THE PUBLIC TREE, NOT THIS ONE.
     //

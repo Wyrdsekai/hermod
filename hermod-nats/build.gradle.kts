@@ -12,10 +12,10 @@ dependencies {
     // single-module build could not tell the difference; the split makes the
     // real API surface visible.
     api("io.nats:jnats:2.20.2")
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.17.2")
-    implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.17.2")
-    implementation("org.slf4j:slf4j-api:2.0.13")
-    testRuntimeOnly("org.slf4j:slf4j-simple:2.0.13")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
+    implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.23.1")
+    implementation("org.slf4j:slf4j-api:2.0.20")
+    testRuntimeOnly("org.slf4j:slf4j-simple:2.0.20")
 }
 
 publishing {

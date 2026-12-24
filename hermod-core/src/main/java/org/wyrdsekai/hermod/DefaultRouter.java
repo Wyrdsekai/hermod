@@ -1,47 +1,61 @@
 package org.wyrdsekai.hermod;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
- * Routes THIS device's originating envelopes off the local table view.
- * Ranking: capability-class match is mandatory; a data-domain task may
- * only go where that domain is RESIDENT (compute travels to the data);
- * then prefer idle, charging, lightly loaded. Placement is a proposal —
- * on refusal the caller simply asks for the next candidate.
+ * Chooses by kind, then by what it is, then by where the private data lives: the work travels to the data, never the
+ * other way. An offer that is busy or coming back is not asked. Of
+ * what is left, free comes before lent, and those that are alike are asked in no fixed order, so that they share the work.
  */
 public final class DefaultRouter implements Router {
 
-    private final CapabilityTable table;
+    private final OfferTable table;
     private final Clock clock;
+    private final Predicate<OfferTable.Listed> allowed;
 
     /**
-     * A router over one device's local view.
+     * A router over what one machine has heard.
      *
-     * @param table this device's view of the mesh
-     * @param clock used to age out stale advertisements when ranking
+     * @param table what it has heard
+     * @param clock its clock
      */
-    public DefaultRouter(CapabilityTable table, Clock clock) {
+    public DefaultRouter(OfferTable table, Clock clock) { this(table, clock, l -> true); }
+
+    /**
+     * A router that does not ask where the answer is known to be no. The machine that is asked decides all the same.
+     *
+     * @param table   what it has heard
+     * @param clock   its clock
+     * @param allowed whether whoever asks may use an offer, as far as this machine knows
+     */
+    public DefaultRouter(OfferTable table, Clock clock, Predicate<OfferTable.Listed> allowed) {
         this.table = table;
         this.clock = clock;
+        this.allowed = allowed;
     }
 
     @Override
-    public List<Capability> candidates(TaskEnvelope e) {
-        return table.snapshot(clock.instant()).stream()
-            .filter(c -> c.capabilityClass().equals(e.capabilityClass()))
-            .filter(c -> !e.requiresGrant() || c.residentDataDomains().contains(e.dataDomain()))
-            .sorted(Comparator
-                .comparing((Capability c) -> !c.idle())
-                .thenComparing(c -> !c.charging())
-                .thenComparing(Capability::loadFactor))
+    public List<OfferTable.Listed> candidates(Task t) {
+        var all = new ArrayList<>(table.snapshot(clock.instant()));
+        Collections.shuffle(all);
+        return all.stream()
+            .filter(l -> l.offer().kind().equals(t.kind()))
+            .filter(l -> t.what().isEmpty() || l.offer().what().equals(t.what()))
+            .filter(l -> !t.touchesPrivateData() || l.offer().residency().contains(t.dataDomain()))
+            .filter(l -> l.offer().state().takesRequests())
+            .filter(allowed)
+            .sorted(Comparator.comparing((OfferTable.Listed l) -> l.offer().state()))
             .toList();
     }
 
     @Override
-    public Optional<Capability> place(TaskEnvelope e, List<Capability> remaining) {
+    public Optional<OfferTable.Listed> place(Task t, List<OfferTable.Listed> remaining) {
         return remaining.isEmpty() ? Optional.empty() : Optional.of(remaining.get(0));
     }
 }

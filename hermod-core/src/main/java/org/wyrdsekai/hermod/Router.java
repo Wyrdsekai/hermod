@@ -4,31 +4,25 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Every device runs one. It routes ONLY its own originating requests,
- * using the gossiped (eventually consistent) capability table. There is
- * no central router and no placement lock: proposals go to a device's
- * AdmissionGate, which may refuse, and the router then tries the next
- * candidate.
- *
- * <p>hermod places WORK. Presence — who is somewhere — is never routable.</p>
+ * Every machine has one, and it chooses only for that machine's own requests, from what the machine has heard. Nothing
+ * routes for everyone, and nothing is locked: the machine that is asked may refuse, and then the next one is tried.
  */
 public interface Router {
 
     /**
-     * Rank the devices that could take this envelope, from the local view.
+     * The offers that could do a task, best first.
      *
-     * @param envelope the task to be placed
-     * @return eligible devices, best first; empty when none match
+     * @param task the task
+     * @return the offers; empty when none fits
      */
-    List<Capability> candidates(TaskEnvelope envelope);
+    List<OfferTable.Listed> candidates(Task task);
 
     /**
-     * Choose the next device to offer this envelope to.
+     * Choose the next one to ask.
      *
-     * @param envelope  the task to be placed
-     * @param remaining candidates not yet tried; callers remove each one they
-     *                  have offered to, so a refusal moves on to the next
-     * @return the next device to try, or empty when none are left
+     * @param task      the task
+     * @param remaining the ones not asked yet
+     * @return the next, or empty when none is left
      */
-    Optional<Capability> place(TaskEnvelope envelope, List<Capability> remaining);
+    Optional<OfferTable.Listed> place(Task task, List<OfferTable.Listed> remaining);
 }

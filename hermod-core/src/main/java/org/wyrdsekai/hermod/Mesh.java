@@ -1,123 +1,140 @@
 package org.wyrdsekai.hermod;
 
+import java.time.Clock;
 import java.util.ArrayList;
-import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
- * The origin-side loop: rank candidates, OFFER the envelope to each door
- * in turn, take the first completed result. A door is one round trip —
- * admission and execution answered together — so remote doors cost one
- * exchange, not two. Refusals are expected traffic. When nobody
- * capable-and-consented exists, the failure says so honestly
- * (capability-door pattern: "can't, and why").
+ * The asker's loop: rank the offers, send a signed request to each machine in turn, take the first result. Deciding and
+ * running are answered together, so a machine far away costs one exchange and not two. A refusal is normal and moves on
+ * to the next machine. When nobody can do it, the answer says why.
+ *
+ * <p>An answer counts only when the machine that was asked has signed it. That is checked here, so that no transport
+ * can forget to.</p>
  */
 public final class Mesh {
 
-    /** One knock: either a completed result, or a decline with a reason. */
-    public interface DoorProtocol {
-        /** What came back: either the work was done, or it was declined. */
-        sealed interface Outcome permits Completed, Declined {}
+    /** A way to reach one machine. */
+    public interface Door {
+        /**
+         * Send it a request, and wait.
+         *
+         * @param envelope the request
+         * @return its answer, or that there was none
+         */
+        Knock knock(TaskEnvelope envelope);
 
         /**
-         * The device took the task and ran it.
+         * Knock, and be handed what is written of the answer as it comes. A door that carries no pieces answers whole.
          *
-         * @param result what running it produced
+         * @param envelope the request; it asks for pieces with the param {@link Protocol#PIECES}
+         * @param pieces   takes each piece, in order, as that machine signed it
+         * @return its answer, or that there was none
          */
-        record Completed(TaskExecutor.TaskResult result) implements Outcome {}
-
-        /**
-         * The device declined. Normal traffic — the caller tries the next door.
-         *
-         * @param reason why it declined
-         */
-        record Declined(String reason) implements Outcome {}
-
-        /**
-         * Offer a task to this door. One round trip: admission and execution
-         * are answered together, so a remote door costs one exchange, not two.
-         *
-         * @param envelope the task being offered
-         * @return the result, or a decline
-         */
-        Outcome offer(TaskEnvelope envelope);
+        default Knock knock(TaskEnvelope envelope, java.util.function.Consumer<String> pieces) { return knock(envelope); }
     }
+
+    /** What came back. */
+    public sealed interface Knock permits Answered, NoAnswer {}
 
     /**
-     * A door onto this same process: the local gate decides, the local
-     * executor runs.
+     * Something answered. Whether it was the right machine is still to be checked.
      *
-     * @param gate     decides whether to take the task
-     * @param executor runs it once admitted
-     * @return a door backed by this device
+     * @param reply the answer
      */
-    public static DoorProtocol local(AdmissionGate gate, TaskExecutor executor) {
-        return envelope -> {
-            var decision = gate.consider(envelope);
-            return switch (decision.verdict()) {
-                case ADMIT -> {
-                    if (executor == null || !executor.handles(envelope.taskType())) {
-                        yield new DoorProtocol.Declined("no executor for " + envelope.taskType());
-                    }
-                    yield new DoorProtocol.Completed(executor.execute(envelope));
-                }
-                case QUEUE, REFUSE -> new DoorProtocol.Declined(decision.reason());
-            };
-        };
-    }
+    public record Answered(Reply reply) implements Knock {}
 
     /**
-     * A door that always declines.
+     * Nothing answered.
      *
-     * @param reason why it is closed, returned to the origin
-     * @return a door that never admits anything
+     * @param why what is known about it
      */
-    public static DoorProtocol closed(String reason) {
-        return envelope -> new DoorProtocol.Declined(reason);
+    public record NoAnswer(String why) implements Knock {}
+
+    /** Turns a task into a request for one offer, signed by the person who asks and by this machine. */
+    public interface Sealer {
+        /**
+         * Address and sign a task.
+         *
+         * @param task the task
+         * @param to   the offer it is sent to
+         * @return the request
+         */
+        TaskEnvelope seal(Task task, OfferTable.Listed to);
     }
 
+    private final HouseList list;
     private final Router router;
-    private final BiFunction<TaskEnvelope, Capability, DoorProtocol> doorOf;
+    private final Function<String, Door> doorOf;
+    private final Sealer sealer;
+    private final Clock clock;
 
     /**
-     * A mesh view for one device.
+     * One person's view of the pool, from one machine.
      *
-     * @param router picks candidates from this device's own view
-     * @param doorOf how to reach a chosen device — given the task and the
-     *               device, return the door to knock on
+     * @param list   the house list, which holds the key of each machine
+     * @param router picks offers from what this machine has heard
+     * @param doorOf how to reach a machine, by id
+     * @param sealer signs each request
+     * @param clock  this machine's clock
      */
-    public Mesh(Router router, BiFunction<TaskEnvelope, Capability, DoorProtocol> doorOf) {
+    public Mesh(HouseList list, Router router, Function<String, Door> doorOf, Sealer sealer, Clock clock) {
+        this.list = list;
         this.router = router;
         this.doorOf = doorOf;
+        this.sealer = sealer;
+        this.clock = clock;
     }
 
     /**
-     * Offer a task to each candidate in turn and return the first result.
+     * Offer a task to each machine in turn and return the first result.
      *
-     * <p>A decline is not a failure: it moves on to the next door. Only when
-     * every candidate has declined — or none matched at all — does this
-     * return a failed result, and it says which of the two happened.</p>
-     *
-     * @param e the task to place
-     * @return the first completed result, or a failure explaining why none
+     * @param task the task
+     * @return the first result; or a failure that says whether nobody offers this, or everybody declined and why
      */
-    public TaskExecutor.TaskResult submit(TaskEnvelope e) {
-        var remaining = new ArrayList<>(router.candidates(e));
+    public TaskExecutor.TaskResult submit(Task task) { return submit(task, null); }
+
+    /**
+     * The same, and be handed what is written of the answer as it comes. The task asks for that with the param
+     * {@link Protocol#PIECES}; without it no machine sends any.
+     *
+     * @param task   the task
+     * @param pieces takes each piece; or nothing
+     * @return the first result, whole
+     */
+    public TaskExecutor.TaskResult submit(Task task, java.util.function.Consumer<String> pieces) {
+        boolean inPieces = pieces != null && task.params().containsKey(Protocol.PIECES);
+        var remaining = new ArrayList<>(router.candidates(task));
         var refusals = new ArrayList<String>();
         while (true) {
-            var next = router.place(e, remaining);
+            var next = router.place(task, remaining);
             if (next.isEmpty()) {
-                return TaskExecutor.TaskResult.fail(e.envelopeId(),
-                    refusals.isEmpty()
-                        ? "no device advertises capability '" + e.capabilityClass() + "'"
-                          + (e.requiresGrant() ? " with resident domain '" + e.dataDomain() + "'" : "")
-                        : "all candidates declined: " + String.join("; ", refusals));
+                return TaskExecutor.TaskResult.fail(task.id(), refusals.isEmpty() ? nobody(task) : "all declined: " + String.join("; ", refusals));
             }
             var target = next.get();
             remaining.remove(target);
-            switch (doorOf.apply(e, target).offer(e)) {
-                case DoorProtocol.Completed c -> { return c.result(); }
-                case DoorProtocol.Declined d -> refusals.add(target.deviceId() + ": " + d.reason());
+            var request = sealer.seal(task, target);
+            var door = doorOf.apply(target.machineId());
+            switch (inPieces ? door.knock(request, pieces) : door.knock(request)) {
+                case NoAnswer n -> refusals.add(nameOf(target) + ": " + n.why());
+                case Answered a when !a.reply().answers(request, list, clock.instant()) ->
+                    refusals.add(nameOf(target) + ": the answer was not signed by that machine");
+                case Answered a when !a.reply().admitted() -> refusals.add(nameOf(target) + ": " + a.reply().reason());
+                case Answered a -> {
+                    return a.reply().ok() ? TaskExecutor.TaskResult.ok(task.id(), a.reply().output())
+                        : TaskExecutor.TaskResult.fail(task.id(), a.reply().reason());
+                }
             }
         }
+    }
+
+    private static String nobody(Task t) {
+        return "no machine offers a " + t.kind() + (t.what().isEmpty() ? "" : " '" + t.what() + "'") + " that is free"
+            + (!t.touchesPrivateData() ? "" : " where '" + PrivateData.parse(t.dataDomain()).name() + "' lives");
+    }
+
+    private String nameOf(OfferTable.Listed l) {
+        var m = list.machine(l.machineId(), clock.instant());
+        return m.good() ? m.body().name() : l.machineId();
     }
 }

@@ -16,9 +16,14 @@ node also needs a NATS server.
 ## Project Structure
 
 - `hermod-core/` — the protocol. **No dependencies**, and the build enforces it.
-- `hermod-nats/` — the reference transport: gossip and task RPC over NATS
-- `hermod-node/` — `hermod-node`, a compute-only mesh member
+- `hermod-nats/` — the reference transport over NATS, and `HermodService`
+- `hermod-node/` — `hermod`, the program that people install on their computers, with the page for phones; and
+  `hermod-node`, a small program to try the libraries with
+- `hermod-phone/` — what a phone needs to be a phone of a house, in Kotlin: its key, the pairing, and requests that it
+  signs itself. It depends on none of the others; the tests of `hermod-node` let it speak with the real page
 - `PROTOCOL.md` — the wire format and the rules
+- `README.md`, `INSTALL.md`, `USAGE.md` — what it is, how to install it and how to use it, for people who are not
+  programmers. Keep them that plain: explain every word that is Hermod's own, and run every command you write down
 
 ## The zero-dependency core
 
@@ -54,6 +59,42 @@ two years from now.
 
 New behaviour needs a test. A bug fix needs a test that fails before the fix.
 
+The tests need no NATS server. The few that use one are skipped unless you give
+its address: `HERMOD_TEST_NATS=nats://127.0.0.1:4222 ./gradlew test`.
+
+Nearly all of the time is the tests of `hermod-node`: about twenty minutes,
+against under a minute for everything else. They run one class at a time,
+because many of them wait real seconds for something and are late on a machine
+that runs several at once (`-PtestForks=4` does that, for whoever wants to try:
+nine minutes on sixteen threads, and now and then a test that gives up).
+
+The CI is quick another way: it runs them in ten parts, each on a machine of
+its own (`./gradlew :hermod-node:test -Pshards=10 -Pshard=3` is the third of
+them, and `./gradlew :hermod-node:testParts` shows which classes each part
+has). Every test class is in exactly one part; nothing is left out to save
+time. If the parts grow uneven, `python3 scripts/test-times.py` after a whole
+build writes down anew how long each class takes.
+
+## The programs of others
+
+`hermod-node` brings three programs along (nats-server, restic, Syncthing),
+drives one that a machine's own packages bring (Incus), and is built with a few
+libraries. Each is held to the version it was tried with: the fetch scripts
+name a version and its checksums, the program refuses to start one of another
+line than the one it was written against (`EachProgramOfAnotherIsHeldToTheLineItWasTriedWithTest`
+keeps the two in step), and nothing brings itself up to date.
+
+```bash
+./scripts/check-parts.sh
+```
+
+says which of them have a newer release, and changes nothing. To take one:
+change the number and the checksums, read what its makers say has changed, run
+the tests that use the real program (`HERMOD_TEST_NATS_SERVER`,
+`HERMOD_TEST_RESTIC` and `HERMOD_TEST_SYNCTHING`, each the path of one), and
+commit the number and whatever had to change with it together. What Incus does
+with the words it is given cannot be tried in a test: that takes a machine.
+
 ## Pull Requests
 
 - One change per PR
@@ -88,8 +129,8 @@ Upload the bundle to the Central Publisher Portal. `TOKEN` is the base64 of
 ```bash
 curl -sS --fail-with-body \
   -H "Authorization: Bearer $TOKEN" \
-  -F bundle=@build/central/hermod-0.2.0.zip \
-  "https://central.sonatype.com/api/v1/publisher/upload?name=hermod-0.2.0"
+  -F bundle=@build/central/hermod-0.3.0.zip \
+  "https://central.sonatype.com/api/v1/publisher/upload?name=hermod-0.3.0"
 ```
 
 It returns a deployment id. The default is `USER_MANAGED`, so the deployment

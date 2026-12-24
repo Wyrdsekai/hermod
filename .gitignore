@@ -2,3 +2,6 @@ build/
 .gradle/
 *.class
 .hermod/
+.kotlin/
+local.properties
+.claude/

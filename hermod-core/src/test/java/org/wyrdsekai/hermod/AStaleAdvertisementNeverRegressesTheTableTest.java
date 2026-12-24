@@ -3,48 +3,81 @@ package org.wyrdsekai.hermod;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.util.List;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Pins P1 merge semantics: LWW per device, order-independent convergence, TTL expiry. */
+/** Pins how the table takes announcements in: the newest wins in any order, silence means away, one entry for each offer. */
 class AStaleAdvertisementNeverRegressesTheTableTest {
 
-    private Capability ad(String device, Instant at, boolean charging) {
-        return new Capability(device, "hh1", "llm.a1b", List.of("m"),
-            List.of(), charging, true, 0.2, at);
-    }
+    private final TestHouse house = new TestHouse();
+    private final OfferTable table = new OfferTable(house.list);
+    private final SigningKey box = house.machine("box");
+    private final Offer offer = Offer.of(Offer.MODEL, "m");
 
     @Test
     void freshBeatsStaleRegardlessOfArrivalOrder() {
-        var t = new CapabilityTable(Duration.ofMinutes(5));
-        var now = Instant.now();
-        var fresh = ad("phone-1", now, true);
-        var stale = ad("phone-1", now.minusSeconds(30), false);
-        assertTrue(t.merge(fresh));
-        assertFalse(t.merge(stale), "stale ad must not win");
-        assertTrue(t.snapshot(now).get(0).charging(), "table kept the fresh view");
+        var stale = house.announcement(box, offer.in(OfferState.BUSY));
+        house.clock.pass(Duration.ofSeconds(10));
+        var fresh = house.announcement(box, offer);
+        assertTrue(table.hear(fresh, house.clock.now).believed());
+        assertFalse(table.hear(stale, house.clock.now).believed(), "a stale announcement must not win");
+        assertFalse(table.hear(fresh, house.clock.now).believed(), "nor the same one twice");
+        assertEquals(OfferState.FREE, table.stateOf(box.id(), offer.id(), house.clock.now));
     }
 
     @Test
     void silenceExpiresACapability() {
-        var t = new CapabilityTable(Duration.ofSeconds(10));
-        var old = Instant.now().minusSeconds(60);
-        t.merge(ad("node-1", old, true));
-        assertTrue(t.snapshot(Instant.now()).isEmpty(), "absence of advertisement is absence of capability");
+        table.hear(house.announcement(box, offer), house.clock.now);
+        house.clock.pass(Duration.ofSeconds(89));
+        assertEquals(OfferState.FREE, table.stateOf(box.id(), offer.id(), house.clock.now));
+        house.clock.pass(Duration.ofSeconds(1));
+        assertEquals(OfferState.AWAY, table.stateOf(box.id(), offer.id(), house.clock.now), "ninety seconds of silence is away");
+        assertTrue(table.snapshot(house.clock.now).isEmpty());
+    }
+
+    @Test
+    void theNinetySecondsCountFromArrivalOnTheHearersClock() {
+        var sent = house.announcement(box, offer);
+        house.clock.pass(Duration.ofSeconds(20)); // slow on the way, or the two clocks differ
+        assertTrue(table.hear(sent, house.clock.now).believed());
+        house.clock.pass(Duration.ofSeconds(89));
+        assertEquals(1, table.snapshot(house.clock.now).size());
+    }
+
+    @Test
+    void aGoodbyeIsAwayAtOnce() {
+        table.hear(house.announcement(box, offer), house.clock.now);
+        house.clock.pass(Duration.ofSeconds(1));
+        var goodbye = Announcement.sign(house.id(), box, house.clock.now, java.util.List.of(), java.util.List.of(), true);
+        assertTrue(table.hear(goodbye, house.clock.now).believed());
+        assertEquals(OfferState.AWAY, table.stateOf(box.id(), offer.id(), house.clock.now));
+    }
+
+    @Test
+    void oneMachineWithTwoThingsToLendKeepsBoth() {
+        var card = Offer.of(Offer.CARD, "48 GB");
+        table.hear(house.announcement(box, offer, card.in(OfferState.BUSY)), house.clock.now);
+        assertEquals(2, table.snapshot(house.clock.now).size());
+        assertEquals(OfferState.FREE, table.stateOf(box.id(), offer.id(), house.clock.now));
+        assertEquals(OfferState.BUSY, table.stateOf(box.id(), card.id(), house.clock.now));
+    }
+
+    @Test
+    void aMachineCannotSayItIsAway() {
+        assertThrows(IllegalArgumentException.class, () -> house.announcement(box, offer.in(OfferState.AWAY)));
+        assertThrows(IllegalArgumentException.class, () -> house.announcement(box, offer.in(OfferState.ASLEEP)));
     }
 
     @Test
     void loopbackTransportConverges() {
-        var t = new CapabilityTable(Duration.ofMinutes(5));
         GossipTransport loop = new GossipTransport() {
-            java.util.function.Consumer<Capability> sink;
-            public void publish(Capability c) { if (sink != null) sink.accept(c); }
-            public void subscribe(java.util.function.Consumer<Capability> s) { this.sink = s; }
+            Consumer<Announcement> sink;
+            @Override public void publish(Announcement a) { if (sink != null) sink.accept(a); }
+            @Override public void subscribe(Consumer<Announcement> s) { this.sink = s; }
         };
-        t.attach(loop);
-        loop.publish(ad("phone-1", Instant.now(), true));
-        assertEquals(1, t.snapshot(Instant.now()).size());
+        table.attach(loop, house.clock);
+        loop.publish(house.announcement(box, offer));
+        assertEquals(1, table.snapshot(house.clock.now).size());
     }
 }

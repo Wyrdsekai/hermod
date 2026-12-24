@@ -3,23 +3,36 @@ package org.wyrdsekai.hermod;
 import java.util.function.Consumer;
 
 /**
- * How advertisements travel. hermod binds no wire protocol: the deployment
- * supplies an adapter — {@code hermod-nats} is the reference one — and tests
- * supply an in-memory loopback. This interface is the whole contract, so the
- * core carries no broker dependency.
+ * How announcements travel. Hermod binds no wire protocol: {@code hermod-nats} is the reference one, and tests use a
+ * loop in memory. A transport is not trusted: whoever hears an announcement checks it.
  */
 public interface GossipTransport {
     /**
-     * Advertise this device to the mesh.
+     * Send this machine's announcement to every machine.
      *
-     * @param capability what this device currently offers
+     * @param announcement signed by this machine
      */
-    void publish(Capability capability);
+    void publish(Announcement announcement);
 
     /**
-     * Listen for advertisements from other devices.
+     * Listen for announcements.
      *
-     * @param onCapability called for each advertisement received
+     * @param onAnnouncement called for each one that arrives, good or not
      */
-    void subscribe(Consumer<Capability> onCapability);
+    void subscribe(Consumer<Announcement> onAnnouncement);
+
+    /**
+     * Tell the machines that lend what was lent here under limits. A transport that does not carry this leaves each machine
+     * to count for itself.
+     *
+     * @param used signed by this machine
+     */
+    default void tell(Used used) {}
+
+    /**
+     * Listen for what the others tell.
+     *
+     * @param onUsed called for each one that arrives, good or not
+     */
+    default void hear(Consumer<Used> onUsed) {}
 }
