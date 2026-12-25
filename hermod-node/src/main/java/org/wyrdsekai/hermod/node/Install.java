@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +31,9 @@ final class Install {
 
         /** The same, with what is in a file typed to it. However large the file: it is passed on, and not held in memory. */
         default String run(String command, Path in) throws IOException { return run(command, Files.readAllBytes(in)); }
+
+        /** The same as the first, for so many seconds at most, and then a {@link NoAnswer}. */
+        default String run(String command, byte[] in, int seconds) throws IOException { return run(command, in); }
     }
 
     /** Asks the program on this machine. */
@@ -44,6 +46,8 @@ final class Install {
     private final UnaryOperator<String> type;
     private final java.util.function.Consumer<String> say;
     private final Map<String, Shell> others;
+    private final Path cache;
+    private final Kind usual;
 
     /**
      * @param there the machine it is about
@@ -52,39 +56,67 @@ final class Install {
      * @param say   shows a line
      */
     Install(Shell there, Ask here, UnaryOperator<String> type, java.util.function.Consumer<String> say, Map<String, Shell> others) {
+        this(there, here, type, say, others, Path.of(System.getenv().getOrDefault("XDG_CACHE_HOME", System.getProperty("user.home") + "/.cache"), "hermod"));
+    }
+
+    /** @param cache where the programs of others lie that the fetch scripts brought */
+    Install(Shell there, Ask here, UnaryOperator<String> type, java.util.function.Consumer<String> say, Map<String, Shell> others, Path cache) { this(there, here, type, say, others, cache, Kind.USUAL); }
+
+    /** @param usual which kind of hermod a machine is given where nothing is said: for the test that tries the other one */
+    Install(Shell there, Ask here, UnaryOperator<String> type, java.util.function.Consumer<String> say, Map<String, Shell> others, Path cache, Kind usual) {
         this.there = there;
         this.here = here;
         this.type = type;
         this.say = say;
         this.others = others;
+        this.cache = cache;
+        this.usual = usual;
     }
 
     // ── looking ──
 
-    private static final String LOOK = """
+    /**
+     * What a machine is asked. Where an install was cut off, two hermods are there, and what is said of the one that the
+     * machine has is said of the one that counts, as install.sh has it: of hermod.old, unless the newer one answers after all.
+     */
+    static final String LOOK = """
         export LC_ALL=C
         line() { printf '%s=%s\\n' "$1" "$2"; }
+        within() { # <seconds> <command> ...: an end to it by the clock, which it does not keep itself. Not every system has 'timeout'
+          most=$1; shift
+          "$@" & asked=$!
+          ( steps=$((most * 5)); while [ $steps -gt 0 ]; do sleep 0.2; steps=$((steps - 1)); done; kill -9 $asked ) >/dev/null 2>&1 </dev/null & watch=$!
+          code=0; wait $asked 2>/dev/null || code=$?
+          kill $watch 2>/dev/null; wait $watch 2>/dev/null
+          return $code
+        }
         line system "$(uname -s)"
         line processor "$(uname -m)"
         line name "$(hostname -s 2>/dev/null || hostname)"
         line user "$(id -un)"
         line service "$([ -d /run/systemd/system ] && echo systemd; [ -x /bin/launchctl ] && echo launchd)"
-        line java "$(java -version 2>&1 | sed -n 's/^[^"]*"\\([0-9]*\\).*/\\1/p' | head -n 1)"
-        line root "$(sudo -n true 2>/dev/null && echo yes)"
-        line hermod "$([ -d /opt/hermod ] && echo yes)"
-        line firewall "$(sudo -n ufw status 2>/dev/null | sed -n 's/^Status: //p')"
+        line java "$(within 20 java -version 2>&1 | sed -n 's/^[^"]*"\\([0-9]*\\).*/\\1/p' | head -n 1)"
+        line root "$(sudo -n /bin/sh -c : 2>/dev/null && echo yes)"
+        has=/opt/hermod
+        if [ -d /opt/hermod.old ]; then within 10 /opt/hermod/bin/hermod status --end-after 10 >/dev/null 2>&1 </dev/null || { has=/opt/hermod.old; line silent yes; }; fi
+        line hermod "$([ -d $has ] && echo yes)"
+        line runtime "$([ -d $has/runtime ] && echo yes)"
+        line kind "$(if [ -d $has/lib ]; then echo java; elif [ -f $has/bin/hermod ]; then echo native; fi)"
+        line before "$(sudo -n /bin/sh -c '[ ! -f /var/run/hermod-install/ended ] || /usr/bin/tail -n 1 /var/run/hermod-install/said' 2>/dev/null | sed 's/^hermod: //')"
+        line libc "$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \\([0-9]*\\.[0-9]*\\).*/\\1/p')"
+        line firewall "$([ "$(uname -s)" = Darwin ] || sudo -n ufw status 2>/dev/null | sed -n 's/^Status: //p')"
         line addresses "$({ ip -o -4 addr show scope global 2>/dev/null || ifconfig 2>/dev/null | awk '/^[a-z]/ {d = $1} /inet / && $2 !~ /^(127|169\\.254)\\./ {print 0, d, "inet", $2}'; } | sed 's/: / /' | awk '{print $2 ":" $4}' | grep -vE '^(docker|br-|veth|virbr)' | tr '\\n' ' ')"
         line cards "$(for d in /sys/class/net/*; do [ -e "$d/device" ] && [ ! -d "$d/wireless" ] && cat "$d/address"; done 2>/dev/null | grep -v '^00:00:00:00:00:00$' | head -n 8 | paste -sd, -)"
         line taken "$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ':(4222|6222)$' | tr '\\n' ' ')"
         line free "$(df -m /opt 2>/dev/null | awk 'NR==2 {print $4}')"
-        nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader 2>/dev/null | while read -r c; do line card "$c"; done
-        n=$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')
+        within 20 nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader 2>/dev/null | while read -r c; do line card "$c"; done
+        n=$(within 20 nvidia-smi -L 2>/dev/null | grep -c '^GPU')
         for d in /sys/class/drm/card*/device; do
           [ "$(cat "$d/vendor" 2>/dev/null)" = 0x1002 ] && [ -r "$d/gpu_busy_percent" ] || continue
           line card "$n, AMD, $(sed -n 's/^model name.*w. \\(Radeon.*\\)/\\1/p' /proc/cpuinfo | head -n 1)"; n=$((n + 1))
         done
         [ "$(uname -s)" != Darwin ] || line card "0, $(sysctl -n machdep.cpu.brand_string), $(($(sysctl -n hw.memsize) / 1048576)) MiB of the machine's"
-        nvidia-smi pmon -c 1 -s um 2>/dev/null | awk '$3 ~ /C/ && $2 ~ /^[0-9]+$/ {print "computes=" $1 " " $NF}' | sort -u
+        within 20 nvidia-smi pmon -c 1 -s um 2>/dev/null | awk '$3 ~ /C/ && $2 ~ /^[0-9]+$/ {print "computes=" $1 " " $NF}' | sort -u
         true
         """;
 
@@ -97,10 +129,13 @@ final class Install {
         line user $env:USERNAME
         line service tasks
         $java = if ($env:JAVA_HOME -and (Test-Path "$env:JAVA_HOME\\bin\\java.exe")) { "$env:JAVA_HOME\\bin\\java.exe" } else { (Get-Command java.exe -ErrorAction SilentlyContinue).Source }
-        if (-not $java -and (Test-Path "$env:ProgramFiles\\hermod\\runtime\\bin\\java.exe")) { $java = "$env:ProgramFiles\\hermod\\runtime\\bin\\java.exe" }
         if ($java) { line java ((Get-Item $java).VersionInfo.ProductMajorPart) }
         line root $(if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { "yes" })
-        line hermod $(if (Test-Path "$env:ProgramFiles\\hermod") { "yes" })
+        $has = if (Test-Path "$env:ProgramFiles\\hermod.old") { "$env:ProgramFiles\\hermod.old" } else { "$env:ProgramFiles\\hermod" }
+        line hermod $(if (Test-Path $has) { "yes" })
+        line runtime $(if (Test-Path "$has\\runtime\\bin\\java.exe") { "yes" })
+        $its = "$env:ProgramFiles\\hermod.install"
+        if (Test-Path "$its\\ended") { line before ("$(Get-Content "$its\\said" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 1)" -replace '^hermod: ', '') }
         line addresses ((Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | ForEach-Object { ($_.InterfaceAlias -replace " ", "") + ":" + $_.IPAddress + "/" }) -join " ")
         line free ([int]((Get-PSDrive ($env:SystemDrive.TrimEnd(":"))).Free / 1MB))
         & nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader 2>$null | ForEach-Object { if ($LASTEXITCODE -eq 0) { line card $_ } }
@@ -108,19 +143,29 @@ final class Install {
         """;
 
     private boolean windows;
+    /** Whether it is a Mac, as {@link #lookWhetherWindows} found it. */
+    private boolean mac;
 
     /** The command on the other machine, as somebody who may do everything there. */
-    private String hermod(String what) { return (windows ? "& \"$env:ProgramFiles\\hermod\\hermod.cmd\" " : "sudo -n /usr/local/bin/hermod ") + what; }
+    private String hermod(String what) { return (windows ? "& \"$env:ProgramFiles\\hermod\\hermod.cmd\" " : mac ? OnAMac.HERMOD + " " : "sudo -n /usr/local/bin/hermod ") + what; }
+
+    /** How a script is started as root there. A Mac's sudo looks for a bare name where whoever asks has their programs, and those folders are not root's. */
+    private String asRoot() { return mac ? "sudo -n /bin/sh " : "sudo -n sh "; }
 
     /** A script for Windows. It goes in as what is typed, so nothing in it has to pass through a command line. */
     private String powershell(String script) throws IOException { return there.run("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -", script.getBytes(StandardCharsets.UTF_8)); }
+
+    /** Each question in it has its own end; this is for what nobody foresaw, such as a disk that no longer answers. */
+    private static final int LOOK_TAKES = 180;
 
     /** What is there. Nothing is changed. */
     Map<String, List<String>> look() throws IOException {
         var found = new TreeMap<String, List<String>>();
         String said;
         try {
-            said = there.run("sh -s", LOOK.getBytes(StandardCharsets.UTF_8));
+            said = there.run("sh -s", LOOK.getBytes(StandardCharsets.UTF_8), LOOK_TAKES);
+        } catch (NoAnswer e) {
+            throw new IOException("that machine did not say within " + LOOK_TAKES + " seconds what it has, and nothing was changed", e);
         } catch (IOException noShell) { // Windows has none
             try { said = powershell(LOOK_AT_WINDOWS); } catch (IOException neither) { throw noShell; }
         }
@@ -134,23 +179,106 @@ final class Install {
 
     private static String one(Map<String, List<String>> found, String what) { return found.getOrDefault(what, List.of("")).get(0); }
 
-    private void show(Map<String, List<String>> f) {
-        say.accept(one(f, "name") + ": " + one(f, "system") + " on " + one(f, "processor") + ", Java " + (one(f, "java").isEmpty() ? "none" : one(f, "java")) + ", addresses " + one(f, "addresses"));
+    private void show(Map<String, List<String>> f, boolean needsNone) {
+        // Whether the machine has a Java is of interest only where hermod does not have its own there, and needs one.
+        var java = needsNone || one(f, "runtime").equals("yes") ? "" : ", Java " + (one(f, "java").isEmpty() ? "none" : one(f, "java"));
+        say.accept(one(f, "name") + ": " + one(f, "system") + " on " + one(f, "processor") + java + ", addresses " + one(f, "addresses"));
         say.accept("  firewall " + (one(f, "firewall").isEmpty() ? "none that this knows (ufw)" : one(f, "firewall")) + (one(f, "taken").isEmpty() ? "" : "; somebody listens on " + one(f, "taken")));
+        if (one(f, "silent").equals("yes")) say.accept("  an install there is not over, or was cut off, and the hermod that it put there does not answer. This goes on without its answer");
+        if (!before(f).isEmpty()) say.accept("  " + BEFORE.replace("this machine", one(f, "name")) + before(f));
         f.getOrDefault("card", List.of()).forEach(c -> say.accept("  card " + c));
         f.getOrDefault("computes", List.of()).forEach(c -> say.accept("  '" + c.substring(c.indexOf(' ') + 1) + "' computes on card " + c.substring(0, c.indexOf(' '))));
     }
 
-    private static void needed(Map<String, List<String>> f, boolean bringsJava) {
+    /** What scripts/build-mac-helper.sh makes, on a Mac: Hermod's own helper, which macOS is asked to allow what it guards. */
+    static final String MAC_HELPER = "mac-helper.tar.gz";
+
+    /** The kinds of machine for which scripts/fetch-java.sh makes a Java. */
+    static final List<String> JAVA_FOR = List.of("linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "windows-amd64");
+
+    /** A machine's system and processor, as the files that the fetch scripts bring are named; empty where one of the two is not known here. */
+    static String kind(String system, String processor) {
+        var s = system.startsWith("Mac") || system.equals("Darwin") ? "darwin" : system.startsWith("Windows") ? "windows" : system.equals("Linux") ? "linux" : "";
+        var p = List.of("x86_64", "amd64").contains(processor) ? "amd64" : List.of("aarch64", "arm64").contains(processor) ? "arm64" : "";
+        return s.isEmpty() || p.isEmpty() ? "" : s + "-" + p;
+    }
+
+    /** In place of a file: hermod is to run on the machine's own Java, also where one was fetched or it has its own there already. */
+    private static final String NONE = "none";
+    /** The file that tells the install scripts so. */
+    static final String THE_MACHINES = "the-machines-java";
+
+    /** The Java that goes along: the one that was named, or the one that was fetched for machines of that kind; null where there is neither, or none is wanted. */
+    private Path runtime(Map<String, List<String>> f, Map<String, String> options) {
+        if (NONE.equals(options.get("runtime"))) {
+            f.remove("runtime"); // what hermod has there goes, and the machine is judged by its own
+            return null;
+        }
+        if (options.containsKey("runtime")) {
+            var named = Path.of(options.get("runtime"));
+            boolean zip = named.toString().endsWith(".zip");
+            if (!Files.isRegularFile(named) || !named.toString().endsWith(".tar.gz") && !(zip && windows)) {
+                throw new IllegalArgumentException("a Java is brought along as the file that ./scripts/fetch-java.sh makes (.tar.gz)" + (windows ? ", or as the zip that its makers give out" : "") + "; or say none, for the Java that the machine has. " + named + " is neither");
+            }
+            return named;
+        }
+        var fetched = cache.resolve("java-" + kind(one(f, "system"), one(f, "processor")) + ".tar.gz");
+        return Files.isRegularFile(fetched) ? fetched : null;
+    }
+
+    /** What it takes on the disk there, in MB, with the start-up file that is made there where it could not be made here. */
+    private static long megabytes(Path runtime, String kind) throws IOException {
+        long bytes = 0;
+        if (runtime.toString().endsWith(".zip")) {
+            try (var zip = new java.util.zip.ZipFile(runtime.toFile())) { for (var e : java.util.Collections.list(zip.entries())) bytes += Math.max(0, e.getSize()); }
+        } else {
+            bytes = inside(runtime);
+            if (!kind.equals(kind(System.getProperty("os.name", ""), System.getProperty("os.arch", "")))) bytes += 15_000_000;
+        }
+        return Math.max(1, Math.round(bytes / 1e6));
+    }
+
+    /** What is in a packed file, in MB. */
+    static long unpacked(Path packed) throws IOException { return Math.max(1, Math.round(inside(packed) / 1e6)); }
+
+    /** A gzip file ends with the size of what is in it. */
+    private static long inside(Path packed) throws IOException {
+        try (var file = new java.io.RandomAccessFile(packed.toFile(), "r")) {
+            if (file.length() < 18) throw new IOException(packed + " is no packed file");
+            file.seek(file.length() - 4);
+            return Integer.toUnsignedLong(Integer.reverseBytes(file.readInt()));
+        }
+    }
+
+    /** What will be said of the Java that it runs on, where the other things that are made are said. */
+    private String onWhichJava(Map<String, List<String>> f, Path runtime, String folder, boolean none) throws IOException {
+        var kind = kind(one(f, "system"), one(f, "processor"));
+        if (runtime != null) return "  with a Java of its own in " + folder + ", for hermod alone, about " + megabytes(runtime, kind) + " MB. A Java that the machine has is not used and not changed";
+        if (one(f, "runtime").equals("yes")) return "  the Java of its own that hermod has there already stays";
+        return "  It will run on the Java " + one(f, "java") + " that " + one(f, "name") + " has" + (none ? ". One of its own that hermod may have there goes" : JAVA_FOR.contains(kind) ? ". To bring hermod a Java of its own: ./scripts/fetch-java.sh " + kind + ", then this once more" : "");
+    }
+
+    /** The same, where it is the native program and there is no Java. */
+    private static String asTheNativeProgram(Map<String, List<String>> f, long megabytes) {
+        return "  as one native program, about " + megabytes + " MB, which needs no Java. A Java that the machine has is not used and not changed"
+            + (one(f, "runtime").equals("yes") ? ". The one that hermod has there of its own goes" : "") + (one(f, "kind").equals(Kind.NATIVE.word) ? ". It is the native program there already; --java puts the one on Java there" : "");
+    }
+
+    private static void needed(Map<String, List<String>> f, boolean bringsJava, boolean none) {
         var no = new ArrayList<String>();
         boolean mac = one(f, "system").equals("Darwin");
         boolean windows = one(f, "system").equals("Windows");
         if (!mac && !windows && !one(f, "system").equals("Linux")) no.add("it is not a Linux machine, a Mac or Windows, and this version installs only there");
         if (!List.of("x86_64", "aarch64", "arm64").contains(one(f, "processor"))) no.add("its processor is not one this knows");
         if (!mac && !windows && !one(f, "service").equals("systemd")) no.add("it has no systemd");
-        if (!bringsJava && (one(f, "java").isEmpty() || Integer.parseInt(one(f, "java")) < 21)) no.add("it needs Java 21 or later" + (windows ? "; one can be brought along: --runtime <a Java runtime for Windows, as a zip>" : ""));
+        var kind = kind(one(f, "system"), one(f, "processor"));
+        boolean ownJava = bringsJava || one(f, "runtime").equals("yes");
+        if (!ownJava && (one(f, "java").isEmpty() || Integer.parseInt(one(f, "java")) < 21)) {
+            no.add("it needs Java 21 or later" + (none ? " of its own for that, and it has " + (one(f, "java").isEmpty() ? "none" : "Java " + one(f, "java")) : JAVA_FOR.contains(kind) ? ", and hermod can bring its own: ./scripts/fetch-java.sh " + kind + ", then this once more" : windows ? "; one can be brought along: --runtime <a Java for it, as the zip that its makers give out>" : ""));
+        }
         if (!one(f, "root").equals("yes")) no.add(windows ? "whoever SSH reaches there is no administrator" : "sudo asks for a password there, and this cannot type it");
-        if (!one(f, "free").isEmpty() && Long.parseLong(one(f, "free")) < 200) no.add("it has less than 200 MB free");
+        int room = ownJava ? 400 : 200; // a newer one is made whole beside the older, with its Java, before it takes its place
+        if (!one(f, "free").isEmpty() && Long.parseLong(one(f, "free")) < room) no.add("it has less than " + room + " MB free");
         if (!no.isEmpty()) throw new IllegalArgumentException("not on " + one(f, "name") + ": " + String.join("; ", no));
     }
 
@@ -160,16 +288,22 @@ final class Install {
      * Install.
      *
      * @param dist    the directory of this program
-     * @param options {@code carry}, {@code name}, {@code share}, {@code runners}, {@code me}, {@code cores}, {@code server}
+     * @param options {@code carry}, {@code name}, {@code share}, {@code runners}, {@code me}, {@code cores}, {@code server}, {@code native}, {@code java}
      * @param host    the name SSH knows the machine by; empty for this one
      * @param alone   only the program: this machine is to have a house made on it, or is given a newer one
      */
     void install(Path dist, Map<String, String> options, String host, boolean alone) throws IOException {
         var f = look();
-        show(f);
-        needed(f, options.containsKey("runtime"));
+        boolean asNative = NativeProgram.wanted(f, options, usual, () -> NativeProgram.notReady(dist, cache) == null) == Kind.NATIVE;
+        var runtime = asNative ? null : runtime(f, options);
+        show(f, asNative || runtime != null);
+        boolean none = NONE.equals(options.get("runtime"));
+        if (asNative) NativeProgram.needed(f, options.containsKey("native"));
+        else NativeProgram.hasJars(dist, f);
+        needed(f, asNative || runtime != null, none);
+        var program = asNative ? NativeProgram.file(dist, cache) : null;
         boolean newer = one(f, "hermod").equals("yes");
-        boolean mac = one(f, "system").equals("Darwin");
+        mac = one(f, "system").equals("Darwin");
         var name = options.getOrDefault("name", mac && !host.isEmpty() ? host : one(f, "name")); // a Mac is called 'Sams-Mac-mini'
         if (mac && options.containsKey("carry")) throw new IllegalArgumentException("a Mac does not carry messages in this version; another machine must");
         var at = carryAt(options, f, newer);
@@ -177,10 +311,14 @@ final class Install {
         if (options.getOrDefault("cores", "0").matches(".*[^0-9,-].*")) throw new IllegalArgumentException("processors are written like 0-3");
         var share = options.getOrDefault("share", "").isBlank() ? List.<String>of() : List.of(options.get("share").split(" *, *"));
         for (var c : share) if (!c.matches("[0-9]{1,2}")) throw new IllegalArgumentException("cards are given by their number, as above");
-        if (windows) { installOnWindows(dist, f, options, host, name, share, newer, alone, at, server); return; }
+        if (windows) { installOnWindows(dist, f, options, host, name, share, newer, alone, at, server, runtime, none); return; }
 
         say.accept(newer ? "This puts the present version in the place of the one that is there, and starts it again:" : "This will make on " + one(f, "name") + ":");
         say.accept("  /opt/hermod, /etc/hermod, /var/lib/hermod, " + (mac ? "/var/lib/hermod-run, /var/log/hermod.log, a user _hermod, the service org.wyrdsekai.hermod" : "a user and a service named hermod") + ", and the command hermod");
+        say.accept(asNative ? asTheNativeProgram(f, NativeProgram.megabytes(dist, program)) : onWhichJava(f, runtime, "/opt/hermod/runtime", none) + (one(f, "kind").equals(Kind.NATIVE.word) ? ". The native program that is there goes" : ""));
+        if (!asNative && NativeProgram.couldBeNative(f, options, usual)) say.accept("  It could run the native program, which needs no Java, and there is none here that goes with this hermod: " + NativeProgram.BRING_IT + ". Then this once more with --native");
+        var helper = mac && Files.isRegularFile(cache.resolve(MAC_HELPER)) ? cache.resolve(MAC_HELPER) : null;
+        if (helper != null) say.accept("  with Hermod's helper for a Mac beside it, which does nothing before somebody there allows it the camera, the microphone or the screen");
         if (!at.isEmpty()) say.accept("  a message server for the house at " + at + (one(f, "firewall").equals("active") ? ", with a firewall rule for it, and one for each other carrier" : ""));
         if (!share.isEmpty()) say.accept("  card " + String.join(", ", share) + " shared with the house");
         if (options.containsKey("models")) say.accept("  the models of " + options.get("models") + " lent to the house, whenever it does not use the card itself");
@@ -190,24 +328,31 @@ final class Install {
         var d = there.run("mktemp -d", new byte[0]).strip();
         if (!d.matches("/[A-Za-z0-9/._-]+")) throw new IOException("no place to copy to there");
         try {
-            there.run("tar -xzf - -C " + d, packed(dist, server, restic(mac, one(f, "processor")), mac ? null : syncthing(one(f, "processor"))));
-            say.accept(there.run("sudo -n sh " + d + "/install.sh " + d + " " + options.getOrDefault("cores", ""), new byte[0]).strip());
-        } finally {
-            there.run("rm -rf " + d, new byte[0]);
+            var restic = restic(mac, one(f, "processor"));
+            var syncthing = mac ? null : syncthing(one(f, "processor"));
+            if (asNative) NativeProgram.give(dist, program, file -> there.run("tar -xzf - --strip-components 1 -C " + d, file));
+            if (!asNative || server != null || restic != null || syncthing != null) there.run("tar -xzf - -C " + d, packed(asNative ? null : dist, server, restic, syncthing));
+            // By itself and from its file: it is larger than this command's memory likes. It has one folder in it, whatever that is called.
+            if (runtime != null) there.run("mkdir " + d + "/runtime && tar -xzf - --strip-components 1 -C " + d + "/runtime", runtime);
+            if (none) there.run("touch " + d + "/" + THE_MACHINES, new byte[0]);
+            if (helper != null) there.run("tar -xzf - --strip-components 1 -C " + d + " hermod-mac/Hermod.app", helper);
+            installed(one(f, "name"), host, d, before(f), asRoot() + d + "/install.sh " + d + " " + options.getOrDefault("cores", "") + " 2>&1; r=$?; rm -rf " + d + "; echo ended=$r");
+        } catch (IOException | RuntimeException e) {
+            // Where the connection went, that machine still reads there, and takes it away itself when it has done.
+            if (!(e instanceof Lost)) try { there.run("rm -rf " + d, new byte[0]); } catch (IOException gone) { /* why it failed is wanted, and not this */ }
+            throw notCopied(e, one(f, "name"));
         }
-        if (options.containsKey("models")) say.accept(there.run(hermod("share-models") + " " + quoted(options.get("models")) + " --card " + (share.isEmpty() ? "0" : share.get(0))
-            + (options.containsKey("only") ? " --only " + quoted(options.get("only")) : "") + (options.containsKey("at-once") ? " --at-once " + quoted(options.get("at-once")) : ""), new byte[0]).strip());
-        for (var c : options.containsKey("models") ? share.subList(Math.min(1, share.size()), share.size()) : share) say.accept(there.run(hermod("share") + " " + c + (options.containsKey("runners") ? " --runners " + quoted(options.get("runners")) : ""), new byte[0]).strip());
+        if (options.containsKey("models")) told("share-models " + quoted(options.get("models")) + " --card " + (share.isEmpty() ? "0" : share.get(0))
+            + (options.containsKey("only") ? " --only " + quoted(options.get("only")) : "") + (options.containsKey("at-once") ? " --at-once " + quoted(options.get("at-once")) : ""));
+        for (var c : options.containsKey("models") ? share.subList(Math.min(1, share.size()), share.size()) : share) told("share " + c + (options.containsKey("runners") ? " --runners " + quoted(options.get("runners")) : ""));
         if (alone) return;
         join(name, at, options, host, one(f, "cards"));
     }
 
-    private void installOnWindows(Path dist, Map<String, List<String>> f, Map<String, String> options, String host, String name, List<String> share, boolean newer, boolean alone, String at, Path server) throws IOException {
-        var runtime = options.containsKey("runtime") ? Path.of(options.get("runtime")) : null;
-        if (runtime != null && (!Files.isRegularFile(runtime) || !runtime.toString().endsWith(".zip"))) throw new IllegalArgumentException("a runtime is brought along as the zip that its makers give out");
+    private void installOnWindows(Path dist, Map<String, List<String>> f, Map<String, String> options, String host, String name, List<String> share, boolean newer, boolean alone, String at, Path server, Path runtime, boolean none) throws IOException {
         say.accept(newer ? "This puts the present version in the place of the one that is there, and starts it again:" : "This will make on " + one(f, "name") + ":");
         say.accept("  Program Files\\hermod, ProgramData\\hermod, a task named hermod that runs as the local service, and hermod in the machine's Path");
-        if (runtime != null) say.accept("  with the Java runtime of " + runtime.getFileName() + " in it, for hermod alone");
+        say.accept(onWhichJava(f, runtime, "Program Files\\hermod\\runtime", none));
         if (!at.isEmpty()) say.accept("  a message server for the house at " + at + ", with a rule for it in the firewall of Windows, and one for each other carrier");
         if (!share.isEmpty()) say.accept("  card " + String.join(", ", share) + " shared with the house");
         say.accept("Nothing else is changed there, and 'hermod uninstall " + name + "' takes all of it away.");
@@ -217,8 +362,8 @@ final class Install {
         try {
             there.run("cmd /c \"tar -xzf - -C \"\"" + d + "\"\"\"", output(Stream.concat(Stream.of("tar", "-czf", "-", "-C", dist.toString(), "bin", "lib"), FOR_WINDOWS.stream()).toList(), new byte[0]));
             // The programs of others that go along, each under the name that it has there. From a file: they are larger than this command's memory likes.
-            var restic = cache().resolve("restic-windows-amd64.exe");
-            var syncthing = cache().resolve("syncthing-windows-amd64.exe");
+            var restic = cache.resolve("restic-windows-amd64.exe");
+            var syncthing = cache.resolve("syncthing-windows-amd64.exe");
             for (var along : List.of(java.util.Map.entry("nats-server.exe", server == null ? Path.of("") : server), java.util.Map.entry("restic.exe", Files.isRegularFile(restic) ? restic : Path.of("")),
                 java.util.Map.entry("syncthing.exe", Files.isRegularFile(syncthing) ? syncthing : Path.of("")))) {
                 if (along.getValue().toString().isEmpty()) continue;
@@ -230,18 +375,85 @@ final class Install {
                     Files.deleteIfExists(packed);
                 }
             }
-            if (runtime != null) { // the zip has one folder in it, whatever it is called
+            if (runtime != null) { // the file has one folder in it, whatever it is called
                 there.run("cmd /c \"mkdir \"\"" + d + "\\runtime\"\" && tar -xf - --strip-components 1 -C \"\"" + d + "\\runtime\"\"\"", runtime);
             }
-            say.accept(there.run("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + d + "\\install.ps1\" \"" + d + "\"", new byte[0]).strip());
-        } finally {
-            powershell("Remove-Item -Recurse -Force '" + d + "' -ErrorAction SilentlyContinue");
+            if (none) powershell("New-Item -ItemType File -Path '" + d + "\\" + THE_MACHINES + "' | Out-Null");
+            installed(one(f, "name"), host, d, before(f), "cmd /c \"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"\"" + d + "\\install.ps1\"\" \"\"" + d + "\"\" 2>&1\"; $r = $LASTEXITCODE; Remove-Item -Recurse -Force '" + d + "' -ErrorAction SilentlyContinue; \"ended=$r\"");
+        } catch (IOException | RuntimeException e) { // as on the others
+            if (!(e instanceof Lost)) try { powershell("Remove-Item -Recurse -Force '" + d + "' -ErrorAction SilentlyContinue"); } catch (IOException gone) { /* why it failed is wanted, and not this */ }
+            throw notCopied(e, one(f, "name"));
         }
-        // There the program asks for a PIN, because an administrator of Windows is not called root; nothing is typed, and none is needed of one.
-        for (var c : share) say.accept(there.run(hermod("share") + " " + c + (options.containsKey("runners") ? " --runners " + quoted(options.get("runners")) : ""), new byte[0]).strip().replaceFirst("^Your PIN: ", ""));
+        for (var c : share) told("share " + c + (options.containsKey("runners") ? " --runners " + quoted(options.get("runners")) : ""));
         if (alone) return;
         join(name, at, options, host, "");
     }
+
+    /** What the machine keeps of the end of an install that nobody was there to hear. */
+    private static String before(Map<String, List<String>> f) { return one(f, "before"); }
+
+    /** What is said of the install before this one: by the look, and in the same words by the script, where it ended only since. */
+    private static final String BEFORE = "the install before this one lost its connection, and this machine finished it by itself. It ended so: ";
+
+    /**
+     * The install script there. It says last how it ended ({@code ended=0}). Where that does not come, the script did not end:
+     * the connection to it did, however SSH puts that. The machine goes on by itself then, and that is said.
+     *
+     * @param d      where it was copied to, which is also its name
+     * @param before what the look said already of the install before it
+     */
+    private void installed(String name, String host, String d, String before, String script) throws IOException {
+        String said;
+        IOException how = null;
+        try { said = there.run(script, new byte[0]); } catch (IOException e) { said = ""; how = e; }
+        var lines = new ArrayList<>(said.strip().lines().toList());
+        var ended = !lines.isEmpty() && lines.get(lines.size() - 1).matches("ended=-?[0-9]+") ? lines.remove(lines.size() - 1).substring(6) : how == null ? "0" : "";
+        if (ended.isEmpty()) {
+            var why = how instanceof WentWrong w ? w.number : String.valueOf(how.getMessage()).strip().replaceFirst("[.]$", "");
+            throw new Lost((host.isEmpty() ? "the install on this machine was cut off" : "the connection to " + name + " was lost") + " (" + why + "). What was begun there goes on by itself: the newer hermod is put in place, or the older one put back if the newer one does not run. "
+                + "To see what became of it, say the same command again in a minute or two: it first says how this one ended, and changes nothing before you say yes", how);
+        }
+        // It was heard, so the machine need not keep it for the next. Where this does not reach it any more, the next says it once more.
+        try { if (windows) powershell(HEARD_ON_WINDOWS.replace("@", d)); else there.run(HEARD.replace("@", d), new byte[0]); } catch (IOException gone) { /* then it is kept */ }
+        if (!before.isEmpty()) lines.removeIf(("hermod: " + BEFORE + before)::equals);
+        if (!ended.equals("0")) {
+            var last = lines.isEmpty() ? "the install did not go through, and did not say why" : lines.remove(lines.size() - 1).replaceFirst("^hermod: ", "");
+            lines.forEach(say);
+            throw new Ended(last);
+        }
+        lines.forEach(say);
+    }
+
+    /** The script did not begin, so nothing was changed. SSH alone says at most with which number it ended. */
+    private static IOException notCopied(Exception e, String name) {
+        if (e instanceof RuntimeException r) throw r;
+        return e instanceof Ended || e instanceof Lost ? (IOException) e : new IOException("hermod could not be copied to " + name + ", and nothing was changed there: " + e.getMessage(), e);
+    }
+
+    /** The script on a machine said why it did not go through. */
+    private static final class Ended extends IOException { Ended(String m) { super(m); } }
+
+    /** The connection to a machine went while it was being installed. */
+    private static final class Lost extends IOException { Lost(String m, Throwable e) { super(m, e); } }
+
+    /** Has a machine forget how an install ended, if it is this one that it keeps. */
+    static final String HEARD = "sudo -n /bin/sh -c 'r=/var/run/hermod-install; [ \"$(/bin/cat $r/of)\" != \"@\" ] || /bin/rm -f $r/ended $r/said' 2>/dev/null || true";
+    static final String HEARD_ON_WINDOWS = "$r = \"$env:ProgramFiles\\hermod.install\"; if (\"$(Get-Content \"$r\\of\" -Encoding UTF8 -ErrorAction SilentlyContinue)\" -eq '@') { Remove-Item \"$r\\ended\", \"$r\\said\" -Force -ErrorAction SilentlyContinue }; exit 0";
+
+    /** How long the Hermod on a machine may take over what an install asks it after it was put there. */
+    private static final int PATIENCE = 120;
+
+    /** Asks the Hermod on that machine something, as part of an install. Whatever it does, that ends by the clock here. */
+    private String asked(String what, byte[] in) throws IOException { return there.run(hermod(what), in, PATIENCE).strip(); }
+
+    /** The same, for what the install does as well without: where no answer comes, that is said, and it goes on. */
+    private void told(String what) throws IOException {
+        try { say.accept(asked(what, new byte[0]).replaceFirst("^Your PIN: ", "")); } // on Windows an administrator is asked for a PIN, and none is needed of one
+        catch (NoAnswer e) { say.accept("the hermod there did not answer to 'hermod " + what + "' within " + PATIENCE + " seconds, and the install goes on without that. Say it there again"); }
+    }
+
+    /** A program was given its time, and it was up. */
+    static final class NoAnswer extends IOException { NoAnswer(String m) { super(m); } }
 
     private static String carryAt(Map<String, String> options, Map<String, List<String>> f, boolean newer) {
         if (!options.containsKey("carry")) return "";
@@ -253,42 +465,45 @@ final class Install {
         return at;
     }
 
-    private static Path server(Map<String, String> options, String processor, boolean windows) throws IOException {
+    private Path server(Map<String, String> options, String processor, boolean windows) throws IOException {
         var arch = processor.equals("x86_64") ? "amd64" : "arm64";
         if (windows && !arch.equals("amd64")) throw new IllegalArgumentException("a Windows machine carries messages only on a processor of the x86-64 kind in this version");
-        var cache = cache().resolve(windows ? "nats-server-windows-amd64.exe" : "nats-server-linux-" + arch);
-        var server = options.containsKey("server") ? Path.of(options.get("server")) : cache;
+        var fetched = cache.resolve(windows ? "nats-server-windows-amd64.exe" : "nats-server-linux-" + arch);
+        var server = options.containsKey("server") ? Path.of(options.get("server")) : fetched;
         if (!Files.isRegularFile(server)) throw new IOException("a machine that carries needs nats-server, and there is none at " + server + ": ./scripts/fetch-nats-server.sh " + (windows ? "windows-amd64" : arch));
         return server;
     }
 
     /** A machine's firewall is told by root's script, or on Windows by the one for the firewall of Windows. */
     private static String wall(Shell shell, String words) throws IOException {
-        boolean windows = false;
-        try { shell.run("uname -s", new byte[0]); } catch (IOException noShell) { windows = true; }
-        return shell.run(windows ? "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$env:ProgramFiles\\hermod\\firewall.ps1\" " + words : "sudo -n sh /opt/hermod/firewall.sh " + words, new byte[0]).strip();
+        boolean windows = false, mac = false;
+        try { mac = shell.run("uname -s", new byte[0]).strip().equals("Darwin"); } catch (IOException noShell) { windows = true; }
+        return shell.run(windows ? "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$env:ProgramFiles\\hermod\\firewall.ps1\" " + words : (mac ? "sudo -n /bin/sh " : "sudo -n sh ") + "/opt/hermod/firewall.sh " + words, new byte[0]).strip();
     }
 
     /** What people there need to keep copies elsewhere. A machine does without it, so it goes along only if it was fetched. */
-    private static Path restic(boolean mac, String processor) {
-        var file = cache().resolve("restic-" + (mac ? "darwin" : "linux") + "-" + (processor.equals("x86_64") ? "amd64" : "arm64"));
+    private Path restic(boolean mac, String processor) {
+        var file = cache.resolve("restic-" + (mac ? "darwin" : "linux") + "-" + (processor.equals("x86_64") ? "amd64" : "arm64"));
         return Files.isRegularFile(file) ? file : null;
     }
 
     /** What carries folders of people's own devices to a machine that lends space. It goes along only if it was fetched. */
-    private static Path syncthing(String processor) {
+    private Path syncthing(String processor) {
         var which = processor.equals("x86_64") ? "amd64" : processor.equals("aarch64") || processor.equals("arm64") ? "arm64" : null;
-        var file = which == null ? null : cache().resolve("syncthing-linux-" + which);
+        var file = which == null ? null : cache.resolve("syncthing-linux-" + which);
         return file != null && Files.isRegularFile(file) ? file : null;
     }
 
-    private static Path cache() { return Path.of(System.getenv().getOrDefault("XDG_CACHE_HOME", System.getProperty("user.home") + "/.cache"), "hermod"); }
-
     private void join(String name, String at, Map<String, String> options, String host, String cards) throws IOException {
+        try { joined(name, at, options, host, cards); }
+        catch (NoAnswer e) { throw new IOException("hermod is on " + name + ", and it did not answer within " + PATIENCE + " seconds when it was asked about the house. The same command again goes on from here", e); }
+    }
+
+    private void joined(String name, String at, Map<String, String> options, String host, String cards) throws IOException {
         var me = here.ask("me", Map.of());
-        var ask = hermod("keys") + " --machine " + quoted(name) + (at.isEmpty() ? "" : " --carry " + at)
+        var ask = "keys --machine " + quoted(name) + (at.isEmpty() ? "" : " --carry " + at)
             + (options.containsKey("me") ? " --person " + me.path("person").asText() + " --user " + quoted(userThere()) : "");
-        var keys = LocalSocket.JSON.readTree(there.run(ask, new byte[0]));
+        var keys = LocalSocket.JSON.readTree(asked(ask, new byte[0]));
         var itsHouse = keys.path("house").asText();
         if (!itsHouse.isEmpty() && !itsHouse.equals(me.path("house").asText())) throw new IllegalArgumentException(name + " belongs to another house");
         // A machine that is in the house already is only given a newer program, unless it is to carry from now on and does not yet.
@@ -299,7 +514,7 @@ final class Install {
         if (!itsHouse.isEmpty() && carriesThere && known && here.ask("counts", Map.of("key", keys.path("key").asText())).path("counts").asBoolean()) {
             here.ask("reached", Map.of("name", name, "host", host, "cards", cards));
             // It was only given a newer program. If every carrier was replaced meanwhile, this is how it hears of the new ones.
-            say.accept(there.run(hermod("hear"), LocalSocket.JSON.writeValueAsBytes(here.ask("news", Map.of()))).strip());
+            say.accept(asked("hear", LocalSocket.JSON.writeValueAsBytes(here.ask("news", Map.of()))));
             return;
         }
         var change = new LinkedHashMap<String, String>(Map.of("change", "machine-in", "name", name, "key", keys.path("key").asText(), "natsKey", keys.path("natsKey").asText(), "host", host));
@@ -313,10 +528,10 @@ final class Install {
         }
         var given = sign(change);
         if (given == null) { say.accept("hermod is on " + name + ", and in no house yet; the same command again goes on from here"); return; }
-        if (itsHouse.isEmpty()) say.accept(there.run(hermod("join"), LocalSocket.JSON.writeValueAsBytes(given.path("given"))).strip());
+        if (itsHouse.isEmpty()) say.accept(asked("join", LocalSocket.JSON.writeValueAsBytes(given.path("given"))));
         // One that was in the house already is told by hand what was just signed: it may be the first to carry, and then nobody could tell it.
         // With --me it is handed what a machine that joins is handed, so that whoever installed it is known there from now on.
-        else say.accept(there.run(hermod("hear"), LocalSocket.JSON.writeValueAsBytes(options.containsKey("me") ? given.path("given") : here.ask("news", Map.of()))).strip());
+        else say.accept(asked("hear", LocalSocket.JSON.writeValueAsBytes(options.containsKey("me") ? given.path("given") : here.ask("news", Map.of()))));
         if (!at.isEmpty()) openPorts();
         say.accept(name + " is in the house");
     }
@@ -325,7 +540,7 @@ final class Install {
 
     /** For what is asked of a machine after it was installed, when nobody has looked at it this time. */
     private void lookWhetherWindows() {
-        try { there.run("uname -s", new byte[0]); }
+        try { mac = there.run("uname -s", new byte[0]).strip().equals("Darwin"); }
         catch (IOException noShell) { try { windows = powershell("Write-Output windows").strip().equals("windows"); } catch (IOException neither) { /* then it says so itself at the next step */ } }
     }
 
@@ -383,7 +598,7 @@ final class Install {
             throw new IllegalArgumentException("there is no Syncthing on that machine to carry folders. Fetch it here, and install once more: ./scripts/fetch-syncthing.sh" + (windows ? " windows-amd64" : "") + ", then hermod install " + (machine.isEmpty() ? "--here" : machine));
         }
         var dir = (windows ? there.run("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$env:ProgramFiles\\hermod\\space.ps1\" " + quoted(in), new byte[0])
-            : there.run("sudo -n sh /opt/hermod/space.sh " + quoted(in) + (folders.isEmpty() ? "" : " folders"), new byte[0])).strip();
+            : there.run(asRoot() + "/opt/hermod/space.sh " + quoted(in) + (folders.isEmpty() ? "" : " folders"), new byte[0])).strip();
         if (!dir.startsWith(in + (windows ? "\\" : "/"))) throw new IOException("that was not understood: " + dir);
         // On Windows nothing holds the service to an amount of memory, and Syncthing is a program of its own beside it.
         if (!folders.isEmpty() && !windows) say.accept("Syncthing runs under the service there from now on, which may take up to 1 GB of memory for it and no longer 256 MB.");
@@ -437,7 +652,7 @@ final class Install {
             say.accept(there.run(hermod("share-rooms") + " --not", new byte[0]).strip());
             if (!options.containsKey("remove")) { say.accept("To take the rooms and Incus off the machine: --not --remove"); return; }
             if (!type.apply("Every room on it will be gone, with all that is in them. Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
-            var left = there.run("sudo -n sh /opt/hermod/rooms.sh remove 2>&1 || true", new byte[0]).lines().filter(l -> l.startsWith("hermod: ")).map(l -> l.substring(8)).toList();
+            var left = there.run(asRoot() + "/opt/hermod/rooms.sh remove 2>&1 || true", new byte[0]).lines().filter(l -> l.startsWith("hermod: ")).map(l -> l.substring(8)).toList();
             left.forEach(say); // what stays, and why: it is said and not passed over
             say.accept(left.isEmpty() ? "the rooms, and what was put there for them, are gone" : "the rooms are gone");
             return;
@@ -464,7 +679,7 @@ final class Install {
         if (looked.contains("vpn")) say.accept("  A VPN's lock is on that machine. While the VPN is on, the rooms go out through it, as the machine does.");
         say.accept("Whoever runs that machine can see what runs in a room. 'hermod rooms" + (machine.isEmpty() ? "" : " " + machine) + " --not --remove' takes all of it away.");
         if (!type.apply("Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
-        var said = there.run("sudo -n sh /opt/hermod/rooms.sh setup " + most + " " + cpus + " " + megabytes + " " + gigabytes + " " + at + (outside.isEmpty() ? "" : "," + outside) + " " + first + (options.containsKey("card") ? " card" : "") + " 2>&1 || true", new byte[0]).strip(); // what it says when it fails is wanted
+        var said = there.run(asRoot() + "/opt/hermod/rooms.sh setup " + most + " " + cpus + " " + megabytes + " " + gigabytes + " " + at + (outside.isEmpty() ? "" : "," + outside) + " " + first + (options.containsKey("card") ? " card" : "") + " 2>&1 || true", new byte[0]).strip(); // what it says when it fails is wanted
         var last = said.lines().reduce((a, b) -> b).orElse("");
         if (last.startsWith("hermod: ")) throw new IllegalArgumentException(last.substring(8)); // it said why not, in words for whoever asked
         if (!last.matches("user-[0-9]+ [0-9.]+")) throw new IOException("that did not go through: " + said);
@@ -492,6 +707,9 @@ final class Install {
         [ -x /usr/bin/arecord ] && echo arecord=yes
         [ -x /usr/bin/notify-send ] && echo notify-send=yes
         [ -f /opt/hermod/carry.sh ] && echo carry=yes
+        [ -f /opt/hermod/lent.pl ] && echo works=yes
+        [ -x /usr/bin/scanimage ] && echo scanimage=yes
+        [ -x /usr/bin/perl ] && echo perl=yes
         timeout 10 lpstat -p 2>/dev/null | sed -n 's/^printer \\([^ ]*\\) .*/queue=\\1/p'
         [ -x /usr/bin/setfacl ] && echo setfacl=yes
         # What root wrote down there is for root alone to read; that there is such a place is seen by anybody.
@@ -518,7 +736,7 @@ final class Install {
         done
         true
         """;
-    static final String LINUX_ONLY = "in this version a Linux machine lends and borrows devices, and that one is not";
+    static final String LINUX_ONLY = "in this version Linux machines and Macs lend and borrow devices, and that one is neither";
     private static final String HELPER = "sudo -n sh /opt/hermod/devices.sh ";
 
     /** What is plugged in, by its maker and product, and what it calls itself as 'hermod look' shows it. */
@@ -536,7 +754,7 @@ final class Install {
 
     /** What lending each sort needs besides socat and openssl: how the look says that it is there, and what it is called. */
     private static final Map<String, List<String>> NEEDS = Map.of("camera", List.of("ffmpeg=yes", "ffmpeg"), "microphone", List.of("arecord=yes", "alsa-utils"), "usb", List.of("usbip=yes", "the usbip tools for its kernel"), "printer", List.of("lp=yes", "cups-client"),
-        "speakers", List.of("pw-cat=yes", "pipewire-bin"), "screen", List.of("mpv=yes", "mpv"), "borrow", List.of("usbip=yes", "the usbip tools for its kernel"));
+        "scanner", List.of("scanimage=yes", "sane-utils"), "storage", List.of("perl=yes", "perl-base"), "speakers", List.of("pw-cat=yes", "pipewire-bin"), "screen", List.of("mpv=yes", "mpv"), "borrow", List.of("usbip=yes", "the usbip tools for its kernel"));
     /** The cameras, or the microphones, that the last look found, where it was for one of those: by what the system calls each. */
     private List<Plugged> senses = List.of();
     /** The queues of printers that the last look found. */
@@ -545,15 +763,17 @@ final class Install {
     /** Whether the last look found that the helper as root lends for that machine already, and so may know names. */
     private boolean byRoot;
 
-    /** @param sort what is to be lent, or {@code borrow} */
+    /** Of a Mac, what lends and borrows there. */
+    private MacDevices ofAMac(String machine) { return new MacDevices(there, type, say, called(machine), !machine.isEmpty()); }
+
+    /** @param sort what is to be lent, or {@code borrow}. Whether it is a Mac or Windows was looked at before */
     private List<Plugged> lookAtDevices(String machine, String sort) throws IOException {
-        lookWhetherWindows();
         if (windows) throw new IllegalArgumentException(LINUX_ONLY);
         var said = there.run("sh -s", LOOK_AT_DEVICES.getBytes(StandardCharsets.UTF_8));
         var lines = said.lines().toList();
         if (!lines.contains("system=Linux")) throw new IllegalArgumentException(LINUX_ONLY);
         if (!lines.contains("apt=yes") || !lines.contains("systemd=yes")) throw new IllegalArgumentException("in this version a machine lends and borrows devices where it has apt and systemd, as Debian and Ubuntu have");
-        if (!lines.contains("helper=yes") || StreamCarrier.SORTS.contains(sort) && !lines.contains("carry=yes")) throw new IllegalArgumentException("the hermod on " + called(machine) + " is older than this one and cannot lend or borrow devices: hermod install " + (machine.isEmpty() ? "--here" : machine) + " first");
+        if (!lines.contains("helper=yes") || StreamCarrier.SORTS.contains(sort) && !lines.contains("carry=yes") || WorkCarrier.isWork(sort) && !lines.contains("works=yes")) throw new IllegalArgumentException("the hermod on " + called(machine) + " is older than this one and cannot lend or borrow devices: hermod install " + (machine.isEmpty() ? "--here" : machine) + " first");
         var missing = new ArrayList<String>();
         if (!lines.contains("socat=yes")) missing.add("socat");
         if (!lines.contains("openssl=yes")) missing.add("openssl");
@@ -629,9 +849,20 @@ final class Install {
      *                is lent whatever kind of device it says it is, but those that are never lent
      */
     void lend(String machine, String sort, String which, Map<String, String> options) throws IOException {
-        if (!Devices.SORTS.contains(sort)) throw new IllegalArgumentException("a machine lends a usb device, a printer, its speakers, its screen, a camera or a microphone: hermod lend <machine> usb …, printer …, speakers, screen, camera or microphone");
+        if (!Devices.SORTS.contains(sort)) throw new IllegalArgumentException("a machine lends storage, a scanner, a usb device, a printer, its speakers, its screen, a camera or a microphone: hermod lend <machine> storage …, scanner …, usb …, printer …, speakers, screen, camera or microphone");
         var name = Devices.name(options.get("as"));
+        lookWhetherWindows();
+        if (mac) {
+            if (!OnAMac.LENDS.contains(sort)) throw new IllegalArgumentException(OnAMac.LENDS_ONLY);
+            var whose = Senses.isSense(sort) ? personOfTheHouse(options.getOrDefault("whose", "")) : null;
+            var reached = address(machine, options).replaceFirst(":.*", "").split(",")[0];
+            if (!Pipes.isReachable(reached)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+            if (whose != null) { ofAMac(machine).lendSense(sort, which, name, reached, hermod("share-device"), whose.id(), whose.name(), options); return; }
+            ofAMac(machine).lend(sort, name, reached, hermod("share-device"));
+            return;
+        }
         if (Senses.isSense(sort)) { lendSense(machine, sort, which, name, options); return; }
+        if (WorkCarrier.isWork(sort)) { lendWork(machine, sort, which, name, options); return; }
         if (!sort.equals("usb")) { lendWhatTakesAStream(machine, sort, which, name, options); return; }
         boolean any = options.containsKey("whatever-it-is");
         var plugged = lookAtDevices(machine);
@@ -742,6 +973,88 @@ final class Install {
         }
         var by = switch (sort) { case "printer" -> "print"; case "speakers" -> "play"; default -> "show"; };
         say.accept("To let somebody use it: hermod allow <person> " + called + "/" + name + ". They use it with: hermod " + by + " <file> --to " + name + " --on " + called);
+    }
+
+    private static final String SAY_IT_LIKE_THIS = "Say it like this:"; // before what the helper says is to be typed
+
+    /**
+     * Storage or a scanner, by what is done with it: the helper as root starts what does it, closed off, and nothing of the
+     * device but files or a picture crosses.
+     */
+    private void lendWork(String machine, String sort, String which, String name, Map<String, String> options) throws IOException {
+        boolean storage = sort.equals("storage"), any = options.containsKey("whatever-it-is");
+        if (any && !storage) throw new IllegalArgumentException("--whatever-it-is says of storage, or of a USB device, that it is lent whatever kind it is. A scanner is one or it is not");
+        var slotAndPart = new StringBuilder(); // the slot of a reader, and the part of a disk, where they were said
+        for (var w : List.of("slot", "part")) {
+            var n = options.getOrDefault(w, "");
+            if (n.isEmpty()) continue;
+            if (!storage || !n.matches("[1-9][0-9]?")) throw new IllegalArgumentException("--slot says which slot of a card reader is lent, and --part which part of a disk, each by its number: --slot 2 --part 1");
+            slotAndPart.append(' ').append(w).append(' ').append(n);
+        }
+        var plugged = lookAtDevices(machine, sort);
+        var where = called(machine);
+        var id = which(machine, plugged, which);
+        if (plugged.stream().noneMatch(p -> p.id().equals(id))) throw new IllegalArgumentException("plug it into " + where + " first: it is known by the port that it is in, besides what it says that it is");
+        var at = address(machine, options).replaceFirst(":.*", "").split(",")[0];
+        if (!Pipes.isReachable(at)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+        var is = plugged.stream().filter(p -> p.id().equals(id)).findFirst().map(Plugged::name).orElse("");
+        say.accept("It is " + (is.isEmpty() ? id : is + " (" + id + ")") + ", in the port of " + where + " that it is in now. Plugged in elsewhere, it is not lent until it is set up again.");
+        say.accept("This will make on " + where + ":");
+        if (!brings.isEmpty()) say.accept("  " + brings + " from its own package archive.");
+        say.accept("  A small helper beside the service. The system starts it as root when the service asks it. For this it " + (storage ? "opens the storage for the time of a loan," : "starts what scans a page, under"));
+        if (storage) {
+            say.accept("  in a folder that no account of " + where + " but root can look into, starts what reads and writes the files for whoever borrowed it,");
+            say.accept("  and ends both again. What reads and writes has an account that exists only meanwhile, no network, and sees nothing else of " + where + ".");
+        } else {
+            say.accept("  an account that exists only meanwhile, without network and with nothing else of " + where + " but what is plugged in there, and ends it again.");
+        }
+        say.accept("  The ports " + Devices.FIRST_PORT + " to " + Devices.LAST_PORT + " at " + at + " in its firewall, by which a borrowing machine reaches what it lends, in a");
+        say.accept("  connection that nobody but the two machines of the loan can open.");
+        if (storage) {
+            say.accept("Whoever is given " + name + " sees all that is on it and can copy all of it. They can copy to it only where you say so when you give it, with");
+            say.accept("  --write. They cannot delete or change what is there. It is lent only while nobody at " + where + " uses it or has it open, and while it");
+            say.accept("  is lent, leave it plugged in: 'hermod mine' at " + where + " ends that, and says when it can be pulled out.");
+            say.accept("While it is set up to be lent, the desktop of " + where + " does not show what is plugged in there. Whoever is at " + where + " says 'hermod mine' to");
+            say.accept("  use it themselves, and 'hermod release' when it may be lent again.");
+            if (any) say.accept("With --whatever-it-is, " + where + "'s system opens whatever file system is on it. Most of them were not made for disks that strangers hand you: say it only of a disk that is yours.");
+        } else {
+            say.accept("Whoever is given " + name + " scans whatever lies on its glass, one page at a time, and has the picture. They are not told what lies there,");
+            say.accept("  and nobody at " + where + " is told that it scans, but that it can be heard. 'hermod mine' at " + where + " ends it.");
+        }
+        say.accept("'hermod lend " + where + " --not " + name + "' stops lending it, and 'hermod lend " + where + " --not --remove' takes all of it away.");
+        if (!type.apply("Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
+        boolean before = setUpBefore;
+        String known;
+        boolean used;
+        try {
+            helped("setup lend " + sort); // it also tries whether what does the work can be closed off there, and refuses where it cannot
+            known = helped("add " + name + " " + sort + " " + id + (any ? " any" : "") + slotAndPart).replaceFirst("^ok ?", "");
+            used = known.endsWith(" used");
+            if (used) known = known.substring(0, known.length() - 5);
+            if (!Senses.WHICH.matcher(known).matches()) throw new IllegalArgumentException("the hermod on " + where + " did not say what that is");
+        } catch (IllegalArgumentException refused) {
+            notSetUpAfterAll(before, where);
+            if (refused.getMessage().endsWith(LENT_ONLY_WHEN_SAID)) throw new IllegalArgumentException(refused.getMessage() + ". If the disk is yours: hermod lend " + where + " storage " + id + " --as " + name + " --whatever-it-is", refused);
+            var says = refused.getMessage();
+            int how = says.indexOf(SAY_IT_LIKE_THIS);
+            if (how > 0 && says.substring(how + SAY_IT_LIKE_THIS.length()).matches("( --slot [0-9]{1,2})?( --part [0-9]{1,3})?")) {
+                throw new IllegalArgumentException(says.substring(0, how) + SAY_IT_LIKE_THIS + " hermod lend " + where + " storage " + id + " --as " + name + says.substring(how + SAY_IT_LIKE_THIS.length()) + (any ? " --whatever-it-is" : ""), refused);
+            }
+            throw refused;
+        }
+        var wall = wall(there, "devices " + at + " " + Devices.FIRST_PORT + " " + Devices.LAST_PORT);
+        if (!wall.isEmpty()) say.accept("its firewall:\n  " + wall.replace("\n", "\n  "));
+        try {
+            say.accept(there.run(hermod("share-device") + " --name " + name + " --sort " + sort + " --which " + known + " --at " + at, new byte[0]).strip());
+        } catch (IOException | RuntimeException e) {
+            there.run(HELPER + "drop " + name + " 2>&1 || true", new byte[0]); // the helper does not know a name that the service does not lend
+            throw e;
+        }
+        if (storage) {
+            if (used) say.accept("It is open at " + where + " now, by somebody there or by its desktop: once it is closed and unmounted there, it is lent.");
+            say.accept("To let somebody read what is on it: hermod allow <person> " + where + "/" + name + ". To let them copy to it too: the same with --write.");
+            say.accept("They see what is on it with: hermod files --from " + name + " --on " + where);
+        } else say.accept("To let somebody use it: hermod allow <person> " + where + "/" + name + ". They use it with: hermod scan <file.png> --from " + name + " --on " + where);
     }
 
     /** Which of them is meant: the one that was named, or the only one. */
@@ -868,7 +1181,7 @@ final class Install {
                 say.accept("left as it was");
                 return;
             }
-            removeDevices();
+            removeDevices(machine);
             return;
         }
         Devices.name(name);
@@ -878,13 +1191,15 @@ final class Install {
             if (!String.valueOf(e.getMessage()).startsWith("this machine lends no device called")) throw e;
             say.accept(e.getMessage()); // and the helper forgets it all the same, if it knows it
         }
-        helped("drop " + name);
+        if (mac) ofAMac(machine).drop(name);
+        else helped("drop " + name);
         say.accept("To take what was put there for devices off the machine: hermod lend " + called + " --not --remove");
     }
 
     /** Everything lent ends, and what was put on the machine for devices goes, with the packages that came with it and the rule in its firewall. */
-    private void removeDevices() throws IOException {
+    private void removeDevices(String machine) throws IOException {
         say.accept(there.run(hermod("share-device") + " --not --all", new byte[0]).strip());
+        if (mac) { ofAMac(machine).remove(); return; }
         var left = there.run(HELPER + "remove 2>&1 || true", new byte[0]).lines().filter(l -> l.startsWith("hermod: ")).map(l -> l.substring(8)).toList();
         left.forEach(say); // what stays, and why: it is said and not passed over
         var wall = wall(there, "no-devices");
@@ -911,9 +1226,11 @@ final class Install {
                 say.accept("left as it was");
                 return;
             }
-            removeDevices();
+            removeDevices(machine);
             return;
         }
+        lookWhetherWindows();
+        if (mac) { ofAMac(machine).borrows(any); return; }
         lookAtDevices(machine, "borrow");
         say.accept("This lets people at " + where + " borrow USB devices that other machines of the house lend. It brings to " + where + ":");
         say.accept((brings.isEmpty() ? "  (socat, openssl, usbip and setfacl are there already)" : "  " + brings + " from its own package archive,") + " and a small helper beside the service,");
@@ -951,7 +1268,7 @@ final class Install {
         var name = called(machine);
         if (options.containsKey("not")) {
             say.accept(there.run(hermod("share-upkeep") + " --not", new byte[0]).strip());
-            there.run("sudo -n sh /opt/hermod/upkeep.sh remove", new byte[0]);
+            there.run(asRoot() + "/opt/hermod/upkeep.sh remove", new byte[0]);
             say.accept("the way to it is closed, and what was put on " + name + " for it is gone");
             return;
         }
@@ -966,7 +1283,7 @@ final class Install {
         say.accept("  where it would end somebody's work. Every request is in the door's record: hermod used");
         say.accept("'hermod upkeep" + (machine.isEmpty() ? "" : " " + machine) + " --not' takes it away.");
         if (!type.apply("Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
-        var said = there.run("sudo -n sh /opt/hermod/upkeep.sh setup 2>&1 || true", new byte[0]).strip();
+        var said = there.run(asRoot() + "/opt/hermod/upkeep.sh setup 2>&1 || true", new byte[0]).strip();
         var last = said.lines().reduce((a, b) -> b).orElse("");
         if (last.startsWith("hermod: ")) throw new IllegalArgumentException(last.substring(8)); // it said why not, in words for whoever asked
         if (!last.equals("on")) throw new IOException("that did not go through: " + said);
@@ -985,7 +1302,7 @@ final class Install {
         lookWhetherWindows();
         if (options.containsKey("not")) {
             there.run(hermod("serve-page") + " --not", new byte[0]);
-            if (!windows) there.run("sudo -n sh /opt/hermod/page-cert.sh --not 2>/dev/null || true", new byte[0]);
+            if (!windows) there.run(asRoot() + "/opt/hermod/page-cert.sh --not 2>/dev/null || true", new byte[0]);
             say.accept(wall(there, "no-page"));
             say.accept("there is no page for phones there any more");
             return;
@@ -1003,7 +1320,7 @@ final class Install {
             say.accept("This asks Tailscale for a certificate for " + name.group(1) + ", which phones believe without a warning if they are in your Tailscale.");
             say.accept("That name is then in the public lists of certificates, for good, where anybody can read it. A timer of the system has it renewed.");
             if (!type.apply("Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
-            var files = there.run("sudo -n sh /opt/hermod/page-cert.sh " + quoted(name.group(1)), new byte[0]).strip().split(" ");
+            var files = there.run(asRoot() + "/opt/hermod/page-cert.sh " + quoted(name.group(1)), new byte[0]).strip().split(" ");
             if (files.length != 2 || !files[0].startsWith("/etc/hermod/")) throw new IOException("that was not understood: " + String.join(" ", files));
             var port = at.replaceFirst("^[^:]*", "");
             var addresses = at.replaceFirst(":[0-9]+$", "");
@@ -1014,10 +1331,24 @@ final class Install {
         }
         var command = new StringBuilder(hermod("serve-page")).append(" --at ").append(at).append(outside);
         for (var o : List.of("name", "certificate", "key")) if (options.containsKey(o)) command.append(" --").append(o).append(' ').append(quoted(options.get(o)));
+        var since = heardOfThePage(machine, "0").path("since").asText("0");
         var said = there.run(command.toString(), new byte[0]).strip().split(" ", 3);
         if (said.length != 3 || !said[0].matches("[0-9.,]+") || !said[1].matches("[0-9]+")) throw new IOException("that was not understood: " + String.join(" ", said));
         openFor("page", said[0].replace(',', ' '), said[1]);
-        say.accept(said[2] + ". Now: hermod phone add");
+        // That machine began anew for this. If it carries the messages, this one lost its connection for a moment, and has yet to hear of the page.
+        boolean heard = false;
+        for (int i = 0; i < 100 && !(heard = heardOfThePage(machine, since).path("heard").asBoolean()); i++) {
+            try { Thread.sleep(pageSteps); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        }
+        say.accept(said[2] + (heard ? ". Now: hermod phone add" : ". This computer has not heard of it from there yet. In a minute: hermod phone add"));
+    }
+
+    /** How long is waited between two looks whether this computer has heard of the page, in milliseconds: a hundred of them at most. */
+    static int pageSteps = 300;
+
+    private JsonNode heardOfThePage(String machine, String since) {
+        try { return here.ask("page-heard", Map.of("machine", machine, "since", since)); }
+        catch (IOException | IllegalArgumentException e) { return LocalSocket.JSON.createObjectNode(); } // then it is not known, and that is said
     }
 
     // ── taking it off ──
@@ -1038,21 +1369,29 @@ final class Install {
         if (sign(change) == null) { say.accept("left as it was"); return; }
         if (!lost) lookWhetherWindows();
         if (!lost && windows) say.accept(powershell("$u = Join-Path $env:TEMP 'hermod-uninstall.ps1'; Copy-Item \"$env:ProgramFiles\\hermod\\uninstall.ps1\" $u; & $u; $r = $LASTEXITCODE; Remove-Item $u; exit $r").strip());
-        else if (!lost) say.accept(there.run("d=$(mktemp -d) && cp /opt/hermod/uninstall*.sh $d/ && sudo -n sh $d/uninstall.sh; r=$?; rm -rf $d; exit $r", new byte[0]).strip());
+        var stays = "";
+        if (!lost && !windows) {
+            var lines = new ArrayList<>(there.run("d=$(mktemp -d) && cp /opt/hermod/uninstall*.sh $d/ && " + asRoot() + "$d/uninstall.sh 2>&1; r=$?; rm -rf $d; echo ended=$r", new byte[0]).strip().lines().toList());
+            // It goes on where something fails, and says last what it could not remove; all that it said before is wanted too.
+            var ended = lines.isEmpty() ? "" : lines.remove(lines.size() - 1);
+            if (!ended.equals("ended=0")) stays = lines.isEmpty() ? "that did not go through" : lines.remove(lines.size() - 1).replaceFirst("^hermod: ", "");
+            if (!lines.isEmpty()) say.accept(String.join("\n", lines));
+        }
         if (carried) openPorts();
+        if (!stays.isEmpty()) throw new IOException(stays);
     }
 
     // ── the means ──
 
     /** What a Windows machine is sent, beside the program itself. */
-    static final List<String> FOR_WINDOWS = List.of("install.ps1", "uninstall.ps1", "firewall.ps1", "space.ps1");
+    static final List<String> FOR_WINDOWS = List.of("install.ps1", "uninstall.ps1", "firewall.ps1", "space.ps1", "java-modules.txt");
 
     /**
      * What a Linux machine or a Mac is sent, beside the program itself: all of it, the parts for Windows too. A
      * machine that was installed installs others in its turn, of any kind, and until 2026-12-21 it could not install
      * a Windows machine, because those parts had been left behind on the way to it.
      */
-    static final List<String> PARTS = Stream.concat(Stream.of("install.sh", "uninstall.sh", "install-mac.sh", "uninstall-mac.sh", "firewall.sh", "space.sh", "page-cert.sh", "rooms.sh", "upkeep.sh", "devices.sh", "carry.sh", "show-keys.conf", "hermod.service"), FOR_WINDOWS.stream()).toList();
+    static final List<String> PARTS = Stream.concat(Stream.of("install.sh", "runtime.sh", "uninstall.sh", "install-mac.sh", "uninstall-mac.sh", "firewall.sh", "space.sh", "page-cert.sh", "rooms.sh", "upkeep.sh", "devices.sh", "carry.sh", "lent.pl", "devices-mac.pl", "carry-mac.sh", "from-mac.sh", "java-mac.sh", "show-keys.conf", "hermod.service"), FOR_WINDOWS.stream()).toList();
 
     /**
      * Whether another machine can be installed from one with this system, as {@code os.name} gives it: what stands
@@ -1065,10 +1404,14 @@ final class Install {
         return null;
     }
 
-    /** The program, and for a carrier its server, as one file. */
+    /** The program, and for a carrier its server, as one file. Without a {@code dist}, only what goes along with it. */
     static byte[] packed(Path dist, Path server, Path restic, Path syncthing) throws IOException {
-        var command = new ArrayList<>(List.of("tar", "-czf", "-", "-C", dist.toString(), "bin", "lib"));
-        command.addAll(PARTS);
+        var command = new ArrayList<>(List.of("tar", "-czf", "-"));
+        if (dist != null) {
+            command.addAll(List.of("-C", dist.toString(), "bin", "lib"));
+            command.addAll(PARTS);
+            if (Files.exists(dist.resolve(NativeProgram.MADE_FROM))) command.add(NativeProgram.MADE_FROM);
+        }
         if (server != null || restic != null || syncthing != null) command.addAll(List.of("--transform", "s|^.*/nats-server[^/]*$|nats-server|", "--transform", "s|^.*/restic-[^/]*$|restic|", "--transform", "s|^.*/syncthing-[^/]*$|syncthing|", "-P"));
         if (server != null) command.add(server.toAbsolutePath().toString());
         if (restic != null) command.add(restic.toAbsolutePath().toString());
@@ -1078,51 +1421,74 @@ final class Install {
 
     /** The directory that this program runs from. */
     static Path dist() throws IOException {
-        try {
-            var jar = Path.of(Install.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            var dir = jar.getParent().getParent();
-            if (!Files.exists(dir.resolve("install.sh"))) throw new IOException("this is not run from where hermod can be copied; build it with ./gradlew installDist and use its bin/hermod");
-            return dir;
-        } catch (URISyntaxException e) {
-            throw new IOException(e.getMessage());
-        }
+        var dir = Kind.file().getParent().getParent(); // from lib, or from bin
+        if (!Files.exists(dir.resolve("install.sh"))) throw new IOException("this is not run from where hermod can be copied; build it with ./gradlew installDist and use its bin/hermod");
+        return dir;
     }
 
     static Shell ssh(String host) {
         if (!host.matches("[A-Za-z0-9_][A-Za-z0-9_.@:-]{0,200}")) throw new IllegalArgumentException("'" + host + "' is not a name for ssh");
-        return through(command -> List.of("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, command));
+        return through(command -> List.of("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", host, command));
     }
 
     static Shell local() { return through(command -> List.of("sh", "-c", command)); }
 
     private static Shell through(java.util.function.Function<String, List<String>> words) {
         return new Shell() {
-            @Override public String run(String command, byte[] in) throws IOException { return new String(output(words.apply(command), in, null), StandardCharsets.UTF_8); }
+            @Override public String run(String command, byte[] in) throws IOException { return new String(output(words.apply(command), in, null, 0), StandardCharsets.UTF_8); }
+            @Override public String run(String command, byte[] in, int seconds) throws IOException { return new String(output(words.apply(command), in, null, seconds), StandardCharsets.UTF_8); }
             // A Java runtime is larger than the memory that this command has.
-            @Override public String run(String command, Path in) throws IOException { return new String(output(words.apply(command), null, in), StandardCharsets.UTF_8); }
+            @Override public String run(String command, Path in) throws IOException { return new String(output(words.apply(command), null, in, 0), StandardCharsets.UTF_8); }
         };
     }
 
     private static String quoted(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 
-    private static byte[] output(List<String> command, byte[] in) throws IOException { return output(command, in, null); }
+    static byte[] output(List<String> command, byte[] in) throws IOException { return output(command, in, null, 0); }
 
-    /** @param file what is typed to it instead, straight from a file */
-    private static byte[] output(List<String> command, byte[] in, Path file) throws IOException {
+    /** A program that did not go well: what it wrote says why, and with which number it ended is there beside that. */
+    static final class WentWrong extends IOException {
+        final String number;
+
+        WentWrong(String program, int code, String wrote) {
+            super(why(program, code, wrote));
+            number = program + " ended with " + code;
+        }
+
+        /** What SSH writes of itself on every connection, such as that the other end is old, is not why. */
+        private static String why(String program, int code, String wrote) {
+            var why = (program.equals("ssh") ? wrote.replaceAll("(?m)^\\*\\* .*\\R?", "") : wrote).strip();
+            return why.isEmpty() ? program + " ended with " + code : why.replaceFirst("^hermod: ", "");
+        }
+    }
+
+    /**
+     * @param file    what is typed to it instead, straight from a file
+     * @param seconds after which it is waited for no longer, and ended as far as whoever asks may; 0 is as long as it takes
+     */
+    private static byte[] output(List<String> command, byte[] in, Path file, int seconds) throws IOException {
         var b = new ProcessBuilder(command);
         if (file != null) b.redirectInput(file.toFile());
         var p = b.start();
         var wrong = new ByteArrayOutputStream();
         var errors = CompletableFuture.runAsync(() -> { try { p.getErrorStream().transferTo(wrong); } catch (IOException e) { /* then there is nothing to read */ } });
         var feeding = CompletableFuture.runAsync(() -> { try (var out = p.getOutputStream()) { if (in != null) out.write(in); } catch (IOException e) { /* it did not want it */ } });
-        var out = p.getInputStream().readAllBytes();
+        // Read beside: where something that it started is left, what it says has no end.
+        var saying = seconds == 0 ? null : CompletableFuture.supplyAsync(() -> { try { return p.getInputStream().readAllBytes(); } catch (IOException e) { return new byte[0]; } });
+        byte[] out;
         try {
+            if (saying == null) out = p.getInputStream().readAllBytes();
+            else try { out = saying.get(seconds, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (java.util.concurrent.TimeoutException e) {
+                p.descendants().forEach(ProcessHandle::destroyForcibly);
+                p.destroyForcibly();
+                throw new NoAnswer("no answer within " + seconds + " seconds");
+            } catch (java.util.concurrent.ExecutionException e) { throw new IOException(e.getCause()); }
             int code = p.waitFor();
             errors.join();
             feeding.join();
             if (code != 0) {
-                var why = wrong.toString(StandardCharsets.UTF_8).strip();
-                throw new IOException(why.isEmpty() ? command.get(0) + " ended with " + code : why.replaceFirst("^hermod: ", ""));
+                throw new WentWrong(command.get(0), code, wrong.toString(StandardCharsets.UTF_8));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -222,7 +222,7 @@ class WhatArrivesIsPrintedPlayedOrShownAndIsNeverAWordOfACommandTest {
             // Both of its outputs are read here: the first line goes into the log of its machine, the second to whoever sent it.
             assertThat(Ends.said(b, 30)).isEqualTo("hermod: what plays or shows here ended with an error\nhermod: it could not be played or shown there\n");
         }
-        assertThat(Files.readString(SCRIPT)).contains("ended with an error\" >&2; echo \"hermod: it could not be played or shown there\"; exit 1");
+        assertThat(Files.readString(SCRIPT)).contains("ended with an error\" >&2; ended_early \"hermod: it could not be played or shown there\"; exit 1");
     }
 
     @Test

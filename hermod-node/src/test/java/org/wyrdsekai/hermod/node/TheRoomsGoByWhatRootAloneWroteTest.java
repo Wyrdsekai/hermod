@@ -171,13 +171,15 @@ class TheRoomsGoByWhatRootAloneWroteTest {
     @Test
     void uninstalling_takes_the_rooms_away_only_where_root_wrote_that_there_are_some() throws Exception {
         var uninstall = new RootScriptRig(dir.resolve("u"), "uninstall.sh");
-        uninstall.standIns("systemctl", "userdel", "groupdel");
+        uninstall.standIns("systemctl");
+        uninstall.accountsGo();
         uninstall.file("opt/hermod/rooms.sh", "echo \"rooms.sh $*\" >> \"$RAN\"\n");
         uninstall.file("etc/hermod/rooms.project", "user-0\n");
         assertThat(uninstall.root().code()).isZero();
         assertThat(uninstall.ran()).as("a file in the service's folder says nothing").noneMatch(l -> l.startsWith("rooms.sh"));
         var again = new RootScriptRig(dir.resolve("v"), "uninstall.sh");
-        again.standIns("systemctl", "userdel", "groupdel");
+        again.standIns("systemctl");
+        again.accountsGo();
         again.file("opt/hermod/rooms.sh", "echo \"rooms.sh $*\" >> \"$RAN\"\n");
         Files.createDirectories(again.at("etc/hermod-rooms"));
         again.mode(again.at("etc/hermod-rooms"), "rwx------");

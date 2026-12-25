@@ -51,7 +51,7 @@ final class Mcp {
                 var asked = q.path("params").path("protocolVersion").asText("");
                 var r = JSON.createObjectNode().put("protocolVersion", asked.matches("20[0-9]{2}-[0-9]{2}-[0-9]{2}") && asked.compareTo(NEWEST) <= 0 ? asked : NEWEST);
                 r.putObject("capabilities").putObject("tools");
-                r.putObject("serverInfo").put("name", "hermod").put("version", "0.3.0");
+                r.putObject("serverInfo").put("name", "hermod").put("version", Kind.VERSION);
                 r.put("instructions", "Hermod shows what the machines of this house lend, such as graphics cards, and whether it is free. You are known here as '" + name + "'. You can look, and have a model of the house answer. You cannot give anybody access: you can propose it, and the person decides. Never ask them for their PIN.");
                 yield result(id, r);
             }

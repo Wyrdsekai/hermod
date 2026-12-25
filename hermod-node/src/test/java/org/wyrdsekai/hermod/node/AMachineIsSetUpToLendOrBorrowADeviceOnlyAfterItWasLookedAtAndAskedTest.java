@@ -137,7 +137,7 @@ class AMachineIsSetUpToLendOrBorrowADeviceOnlyAfterItWasLookedAtAndAskedTest {
         plugged += "usb=9999:0001 Logitech USB Receiver\n";
         assertThatThrownBy(() -> at().lend("tank", "usb", "logitech usb receiver", as("pad"))).hasMessage("more than one device on tank is called so; say which by its maker and product: 046d:c52b or 9999:0001");
         for (var no : List.of("Reader", "r", "rooms", "a b", "../x")) assertThatThrownBy(() -> at().lend("tank", "usb", "0781:5581", as(no))).as(no).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> at().lend("tank", "fridge", "", as("cold"))).hasMessageStartingWith("a machine lends a usb device, a printer, its speakers, its screen, a camera or a microphone");
+        assertThatThrownBy(() -> at().lend("tank", "fridge", "", as("cold"))).hasMessageStartingWith("a machine lends storage, a scanner, a usb device, a printer, its speakers, its screen, a camera or a microphone");
         assertThatThrownBy(() -> at().lend("tank", "usb", "0781:5581", as("stick", "at", "127.0.0.1"))).hasMessageStartingWith("say at which of its addresses the other machines reach it");
         helper = false;
         assertThatThrownBy(() -> at().lend("tank", "usb", "0781:5581", as("stick"))).hasMessage("the hermod on tank is older than this one and cannot lend or borrow devices: hermod install tank first");
@@ -145,8 +145,8 @@ class AMachineIsSetUpToLendOrBorrowADeviceOnlyAfterItWasLookedAtAndAskedTest {
     }
 
     @Test
-    void a_windows_machine_and_a_mac_are_told_in_a_sentence_that_a_linux_machine_lends_and_borrows_devices() {
-        for (var s : List.of("Windows", "Darwin")) {
+    void a_windows_machine_and_any_other_are_told_in_a_sentence_which_machines_lend_and_borrow_devices() {
+        for (var s : List.of("Windows", "FreeBSD")) {
             system = s;
             assertThatThrownBy(() -> at().lend("box", "usb", "0781:5581", as("stick"))).as(s).hasMessage(Install.LINUX_ONLY);
             assertThatThrownBy(() -> at().borrows("box", new HashMap<>())).as(s).hasMessage(Install.LINUX_ONLY);
@@ -320,7 +320,7 @@ class AMachineIsSetUpToLendOrBorrowADeviceOnlyAfterItWasLookedAtAndAskedTest {
         assertThat(all.stream().filter(l -> l.startsWith("ufw --force delete")).count()).as("no-devices and remove each take it away").isGreaterThanOrEqualTo(1);
         assertThat(Files.readString(Path.of("src/main/dist/firewall.sh"))).contains("remove) remove hermod; remove hermod-page; remove hermod-space; remove hermod-folders; remove hermod-devices ;;");
         assertThat(Files.readString(Path.of("src/main/dist/uninstall.sh"))).as("and taking hermod off a machine takes this off it first").contains("sh \"$tree/opt/hermod/devices.sh\" remove")
-            .as("and the rule that a borrowed disk is not mounted by itself, also where the helper is gone").contains("rm -f \"$tree/etc/udev/rules.d/90-hermod-borrowed.rules\"");
+            .as("and the rule that a borrowed disk is not mounted by itself, also where the helper is gone").contains("away \"$tree/etc/udev/rules.d/90-hermod-borrowed.rules\"");
     }
 
     @Test

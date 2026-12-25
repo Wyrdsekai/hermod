@@ -304,6 +304,12 @@ final class Operations implements Address.Answers {
                 yield o;
             }
             case "keys" -> keys(user, args);
+            case "ready" -> { // for the install scripts, once it answers
+                needRoot(user);
+                var o = object();
+                program.notWorking().forEach(o.putArray("not")::add);
+                yield o;
+            }
             case "join" -> joinHouse(user, args);
             case "share" -> share(user, args);
             case "share-models" -> shareModels(user, args);
@@ -336,6 +342,11 @@ final class Operations implements Address.Answers {
                 var s = program.home.settings().withHost(words().machine(words().machineId(need(args, "name"))), args.getOrDefault("host", "")); // none, where it is reached by its own name
                 program.home.keep(args.getOrDefault("cards", "").isBlank() ? s : s.withWaking(need(args, "name"), String.join(",", Waking.addresses(args.get("cards")))));
                 yield text("");
+            }
+            case "page-heard" -> { // for 'hermod page': whether this machine has heard since then that that one serves the page
+                var since = Instant.ofEpochMilli(Long.parseLong(need(args, "since")));
+                var there = args.getOrDefault("machine", "").isEmpty() ? program.house().key().id() : words().machineId(args.get("machine"));
+                yield object().put("since", now().toEpochMilli()).put("heard", program.house().service().table().snapshot(now()).stream().anyMatch(l -> isThePage(l) && l.machineId().equals(there) && l.heardAt().isAfter(since)));
             }
             case "hear" -> hear(user, args);
             case "wake" -> wake(me(user), args);
@@ -372,6 +383,7 @@ final class Operations implements Address.Answers {
     /** @param atKeyboard whoever sits at this machine sees all of it */
     private JsonNode status(String me, boolean atKeyboard) {
         var o = object();
+        if (atKeyboard) o.put("runs", Kind.here().word); // which kind of hermod it is; whoever may look at the machine from elsewhere reads it there
         if (!program.hasHouse()) return o.put("house", "");
         var h = program.house();
         var now = now();
@@ -440,15 +452,78 @@ final class Operations implements Address.Answers {
      * machine's hand, or an account on it, and would switch it on again from where they are.
      */
     private String mineHere(String user, Map<String, String> args) {
+        boolean all = !args.containsKey("release") && args.getOrDefault("card", Lending.ALL).equals(Lending.ALL);
+        var seats = all ? program.devices().settings().stream().filter(d -> List.of("speakers", "screen").contains(d.sort()) && isOut(d)).toList() : List.<Home.SharedDevice>of(); // before anything is ended
+        boolean looks = !program.devices().sensesOut().isEmpty() || !program.devices().worksOut().isEmpty(); // then mineOf ends all of it
+        var said = mineOf(user, args);
+        if (!looks && !seats.isEmpty()) endsNow();
+        for (var d : seats) {
+            boolean screen = d.sort().equals("screen");
+            said += "\n" + (isOut(d) ? d.name() + ": what another machine " + (screen ? "shows" : "plays") + " here has not ended yet, and this machine goes on trying to end it. Say this again in a moment"
+                : "what another machine " + (screen ? "showed" : "played") + " here was ended: " + d.name() + " is this machine's again");
+        }
+        for (var sort : all ? program.devices().sensesOut() : java.util.Set.<String>of()) said += "\nA " + sort + " of this machine is still on: it could not be ended yet, and this machine goes on trying to. Say this again in a moment";
+        return said;
+    }
+
+    private boolean isOut(Home.SharedDevice d) { return !program.devices().isFree(Devices.what(d)); }
+
+    /** For so long whoever says "mine" waits for what is lent to end. The person at the machine comes first: a helper that hangs does not keep them waiting, and what has not ended by then is said. */
+    static volatile Duration endsWithin = Duration.ofSeconds(4);
+
+    /** What is lent and may be lent no longer ends now, and not in a few seconds. Where that takes longer than somebody can be kept waiting, it goes on without them. */
+    private void endsNow() {
+        var looks = Thread.ofVirtual().start(() -> program.devices().look());
+        try { looks.join(endsWithin); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    /**
+     * The storage of this machine is there for whoever said "mine" from now on; and what the helper found when it looked, by its name.
+     * A helper that hangs keeps nobody waiting here either: of what it has not answered in that time, nothing is promised.
+     *
+     * @param left of the time that they are kept waiting at most; a quarter of it this has in any case
+     */
+    private Map<String, String> storageIsTheirs(Duration left) {
+        var all = program.devices().settings().stream().filter(d -> d.sort().equals("storage")).toList();
+        var found = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        var asks = Thread.ofVirtual().start(() -> all.forEach(d -> found.put(d.name(), program.devices().toWhoeverIsHere(d))));
+        try { asks.join(left.compareTo(endsWithin.dividedBy(4)) > 0 ? left : endsWithin.dividedBy(4)); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        var said = new HashMap<String, String>();
+        for (var d : all) said.put(d.name(), found.getOrDefault(d.name(), isOut(d) ? WorkCarrier.LENT : ""));
+        return said;
+    }
+
+    private String mineOf(String user, Map<String, String> args) {
         var cards = program.house().cards();
         var said = program.house().hand().mine(args);
         if (!args.getOrDefault("card", Lending.ALL).equals(Lending.ALL)) return said;
         boolean release = args.containsKey("release");
         cards.saidHere(user, user.equals(ROOT), release ? null : Duration.ofMinutes(Long.parseLong(args.getOrDefault("minutes", Long.toString(Lending.MINE_LASTS.toMinutes())))));
-        if (!program.devices().sensesOut().isEmpty()) program.devices().look(); // off now, and not in a few seconds
+        var out = release ? java.util.Set.<String>of() : program.devices().worksOut();
+        long began = System.nanoTime();
+        boolean hides = release && program.devices().settings().stream().anyMatch(d -> d.sort().equals("storage"));
+        if (!program.devices().sensesOut().isEmpty() || !out.isEmpty() || hides) endsNow(); // off now, and not in a few seconds; and hidden again now, where nobody has it open
+        if (hides) {
+            for (var d : program.devices().settings()) if (d.sort().equals("storage")) said += "\n" + d.name() + " is the house's to borrow again, and hidden from the desktop of this machine as soon as nobody here has it open";
+        }
+        if (!release) {
+            var found = storageIsTheirs(endsWithin.minusNanos(System.nanoTime() - began));
+            var still = program.devices().worksOut();
+            for (var d : program.devices().settings()) {
+                var what = Devices.what(d);
+                if (d.sort().equals("storage")) said += "\n" + d.name() + switch (found.get(d.name())) {
+                    case WorkCarrier.LENT -> ": not yet. Whoever borrowed it is not done with it, or the last of what they copied is still on its way to it: leave it plugged in, and say this again in a moment";
+                    case WorkCarrier.FREE -> " is yours now, and this machine's desktop shows it like any other stick. Nothing is being written to it any more, and what was copied to it as a whole is on it: it can be pulled out, unless you or the desktop open it now";
+                    case WorkCarrier.USED -> " is not lent, but it is open at this machine: somebody here, or the desktop, has something on it mounted or open. Close it and unmount it before it is pulled out";
+                    case WorkCarrier.GONE -> " is not lent now. It is not plugged in where it was when it was set up";
+                    default -> " is not lent now. Whether it is open at this machine could not be looked at: unmount it before it is pulled out";
+                };
+                else if (out.contains(what)) said += "\n" + d.name() + (still.contains(what) ? " is not let go yet; say this again in a moment" : " is this machine's again");
+            }
+        }
         if (program.devices().settings().stream().noneMatch(d -> Senses.isSense(d.sort()))) return said;
         return said + (!release ? "\nIts cameras and microphones are off for so long, or until you say hermod release at this machine, or root does; nobody else can switch them on again before, here or from another machine"
-            : cards.isMineHere() ? "\nIts cameras and microphones stay off: from another account of this machine it was said too that it is theirs. That account releases it, or root: sudo hermod release" : "\nIts cameras and microphones can be used again by whoever was given them");
+            : cards.isMineHere() ? "\nIts cameras and microphones stay off: from another account of this machine it was said too that it is theirs. That account releases it, or root: " + OnAMac.sudoHermod() + " release" : "\nIts cameras and microphones can be used again by whoever was given them");
     }
 
     /** Ask a service of a machine, at its door, as somebody. Also when it is this machine: a phone does not sit at it. */
@@ -925,9 +1000,11 @@ final class Operations implements Address.Answers {
             + (args.containsKey("outside") ? " Whoever sees it first is taken for " + name + ": show it to them in a call, and send it to nobody." : "");
     }
 
+    private static boolean isThePage(OfferTable.Listed l) { return l.offer().kind().equals(Offer.SERVICE) && l.offer().what().equals(PageWork.WHAT); }
+
     /** The machine that serves the page, through which a phone that is not in the house yet is heard. */
     private String withThePage(Map<String, String> args, Words w) {
-        return program.house().service().table().snapshot(now()).stream().filter(l -> l.offer().kind().equals(Offer.SERVICE) && l.offer().what().equals(PageWork.WHAT)).map(OfferTable.Listed::machineId).distinct()
+        return program.house().service().table().snapshot(now()).stream().filter(Operations::isThePage).map(OfferTable.Listed::machineId).distinct()
             .filter(m -> args.getOrDefault("machine", "").isEmpty() || m.equals(w.machineId(args.get("machine")))).findFirst().orElseThrow(() -> new IllegalArgumentException("no machine serves the page for phones now: hermod page, on one that is always on"));
     }
 
@@ -1621,7 +1698,9 @@ final class Operations implements Address.Answers {
             return text("not lent any more: the models of " + url);
         }
         List<String> has;
-        try { has = new LlamaSwap(url).models(); } catch (IOException e) { throw new IllegalArgumentException("no model server answers at " + url + ". This knows llama-swap"); }
+        try { has = new LlamaSwap(url).models(); }
+        catch (Authorities.NotBelieved e) { throw new IllegalArgumentException(e.getMessage() + ". It is the one at " + url + ". What can be done is in INSTALL.md, under \"If something goes wrong\""); }
+        catch (IOException e) { throw new IllegalArgumentException("no model server answers at " + url + ". This knows llama-swap"); }
         var only = args.getOrDefault("only", "").isBlank() ? List.<String>of() : List.of(args.get("only").split(" *, *"));
         for (var o : only) if (!has.contains(o)) throw new IllegalArgumentException("it has no model '" + o + "', but " + String.join(", ", has));
         var typed = args.getOrDefault("card", "0");
@@ -2066,6 +2145,7 @@ final class Operations implements Address.Answers {
         else try { port = Integer.parseInt(args.get("port")); } catch (NumberFormatException e) { port = 0; }
         // Checked as the program checks what it reads at its start: by the rules for each, and against the others that it lends.
         var sort = args.getOrDefault("sort", "");
+        if (OnAMac.here() && !OnAMac.LENDS.contains(sort)) throw new IllegalArgumentException(OnAMac.LENDS_ONLY);
         var said = new Home.SharedDevice(name, sort, args.getOrDefault("which", ""), need(args, "at"), port);
         if (Senses.isSense(sort)) said = ofAPerson(said, args, settings.devices().stream().filter(x -> name.equals(x.name())).findFirst().orElse(null));
         else if (args.containsKey("whose") || args.containsKey("no-asking")) throw new IllegalArgumentException("only a camera or a microphone is one person's own");
@@ -2084,6 +2164,7 @@ final class Operations implements Address.Answers {
         if (Senses.isSense(d.sort())) {
             return text(name + " is " + words().person(d.owner()) + "'s " + d.sort() + " from now on, and given by nobody else: hermod allow <who> " + words().machine(program.house().key().id()) + "/" + name + (d.quiet() ? ". They are told of nobody who asks for it" : ""));
         }
+        if (d.sort().equals("storage")) return text(name + " is set up, and it is lent whenever nobody at " + words().machine(program.house().key().id()) + " has it open, to whoever is given it by name: hermod allow <who> " + words().machine(program.house().key().id()) + "/" + name);
         return text(name + " is lent from now on, to whoever is given it by name: hermod allow <who> " + words().machine(program.house().key().id()) + "/" + name);
     }
 
@@ -2160,7 +2241,7 @@ final class Operations implements Address.Answers {
             if (!name.isEmpty() && !all.isEmpty()) throw new IllegalArgumentException(name + " of " + words().machine(all.get(0).machineId()) + " is " + Devices.kind(Devices.sortOf(all.get(0).offer().what())) + ", and this is for " + kind);
             throw new IllegalArgumentException((machine.isEmpty() ? "no machine of the house lends " + kind : machine + " lends no " + kind.replaceFirst("^a ", "")) + (name.isEmpty() ? "" : " called '" + name + "'") + " that you may use now");
         }
-        if (fit.size() > 1) throw new IllegalArgumentException("you may use more than one; say which: " + String.join(", or ", fit.stream().map(l -> "--to " + Devices.nameOf(l.offer().what()) + " --on " + words().machine(l.machineId())).toList()));
+        if (fit.size() > 1) throw new IllegalArgumentException("you may use more than one; say which: " + String.join(", or ", fit.stream().map(l -> (WorkCarrier.isWork(sort) ? "--from " : "--to ") + Devices.nameOf(l.offer().what()) + " --on " + words().machine(l.machineId())).toList()));
         var l = fit.get(0);
         return object().put("name", Devices.nameOf(l.offer().what())).put("machine", words().machine(l.machineId())).put("pin", !isHouseProgram(user));
     }
@@ -2189,8 +2270,13 @@ final class Operations implements Address.Answers {
             if (theirs.size() > 1) throw new IllegalArgumentException("you have borrowed a " + name + " of more than one machine; say which: " + String.join(", ", theirs.stream().map(b -> "--on " + words().machine(b.machineId())).toList()));
             if (theirs.size() == 1) {
                 var b = theirs.get(0);
-                boolean told = borrowed.stop(me.personId(), b.machineId(), b.what());
-                return object().put("borrowed", false).put("name", name).put("machine", words().machine(b.machineId())).put("told", told);
+                var stopped = borrowed.end(me.personId(), b.machineId(), b.what());
+                var o = object().put("borrowed", false).put("name", name).put("machine", words().machine(b.machineId())).put("told", stopped.told());
+                var sort = Devices.sortOf(b.what());
+                // What still plays or shows there has not ended for whoever gives it back either.
+                if (OnAMac.LENDS.contains(sort) && stopped.back() == Borrowed.Back.NOT_YET) return o.put("back", false).put("sort", sort);
+                if (!sort.equals("storage")) return o; // of the rest, nothing is on its way to it that would be lost
+                return switch (stopped.back()) { case YES -> stopped.unplug() ? o.put("unplug", true) : o; case NOT_YET -> o.put("back", false); case NOT_KNOWN -> o.put("unknown", true); };
             }
             if (!machine.isEmpty() && !isLentByTheHouse(words().machineId(machine), name)) { // it may be a camera or a microphone there, of a loan that this machine does not know
                 var id = words().machineId(machine);
@@ -2211,6 +2297,7 @@ final class Operations implements Address.Answers {
         if (!machine.isEmpty() && !isLentByTheHouse(words().machineId(machine), name)) return useSense(user, me, args, words().machineId(machine), name, Senses.isSense(meant) ? meant : "");
         int minutes = Devices.minutes(args.get("for"));
         var l = oneLender(me.personId(), lenders(name, machine), name);
+        if (OnAMac.here() && Devices.sortOf(l.offer().what()).equals("usb")) throw new IllegalArgumentException(OnAMac.NO_USB);
         program.carriersAsTheMachineIs();
         if (Devices.sortOf(l.offer().what()).equals("usb") && program.carriers.get("usb") == null) {
             throw new IllegalArgumentException("this machine was not set up to borrow USB devices. At a computer of the house: hermod borrows " + words().machine(program.house().key().id()));
@@ -2220,12 +2307,14 @@ final class Operations implements Address.Answers {
         }
         // Its machine would lend it to nobody now, and says no more than that; so neither does this.
         if (l.offer().state() == org.wyrdsekai.hermod.OfferState.BUSY) throw new IllegalArgumentException(name + " of " + words().machine(l.machineId()) + ": it is not lent now; ask again later");
+        boolean writes = args.containsKey("write");
+        if (writes && !Devices.sortOf(l.offer().what()).equals("storage")) throw new IllegalArgumentException(name + " of " + words().machine(l.machineId()) + " is " + Devices.kind(Devices.sortOf(l.offer().what())) + ", and " + Devices.NOT_WRITTEN_TO);
         // What the person allows here is for what carries it here, and goes nowhere else: the machine that lends is not asked.
         var allowed = args.containsKey("whatever-it-is") ? Map.of("any", "") : Map.<String, String>of();
         var there = words().machine(l.machineId());
         try {
             // Whom it lets at what takes a stream is the account that the system said asks, and no word of what it asked.
-            var o = borrowed.use(me.personId(), user, l.machineId(), l.offer().what(), minutes, allowed, q -> atMachine(me, l.machineId(), Offer.SERVICE, l.offer().what(), Devices.TASK, q));
+            var o = borrowed.use(me.personId(), user, l.machineId(), l.offer().what(), minutes, allowed, writes, q -> atMachine(me, l.machineId(), Offer.SERVICE, l.offer().what(), Devices.TASK, q));
             return o.put("machine", there).put("ends", words().day(Instant.ofEpochMilli(o.path("until").asLong())));
         } catch (UsbCarrier.OnlyWhenSaid e) {
             throw new IllegalArgumentException(e.getMessage() + ". To take it all the same: hermod use " + name + " --on " + there + " --whatever-it-is. A machine that takes such a device trusts "
@@ -3253,7 +3342,7 @@ final class Operations implements Address.Answers {
         var name = need(args, "name");
         if (!name.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")) throw new IllegalArgumentException("a machine's name has letters, digits, dots and dashes");
         var id = org.wyrdsekai.hermod.Keys.idOf(b64.decode(need(args, "key")));
-        if (list().isKeyRevoked(id)) throw new IllegalArgumentException("the house was told that this machine was lost, and its keys never count again. Take hermod off it first, there: sudo sh /opt/hermod/uninstall.sh");
+        if (list().isKeyRevoked(id)) throw new IllegalArgumentException("the house was told that this machine was lost, and its keys never count again. Take hermod off it first, there: sudo /bin/sh /opt/hermod/uninstall.sh");
         if (list().machines(now()).stream().anyMatch(m -> m.body().name().equalsIgnoreCase(name) && !m.record().id().equals(id))) throw new IllegalArgumentException("there is a machine '" + name + "' in the house already");
         // One that is in the house already is signed in again when something about it changes, such as whoever installed it
         // being made known there. What is not said then stays as it was: it still carries the messages if it did, and still
@@ -3960,8 +4049,14 @@ final class Operations implements Address.Answers {
         if (args.containsKey("keep") && on instanceof Target.Offers o && o.kind().equals(Offer.SERVICE) && Devices.isDevice(o.what())) {
             throw new IllegalArgumentException("a device is not kept free for somebody: it is lent to one at a time, for as long as they asked, and taken back when somebody at that machine wants it");
         }
+        // That storage may be written to is said beside its use, in the grant for that one device. Without it, it is for reading.
+        boolean writes = args.containsKey("write");
+        if (writes && !(on instanceof Target.Offers o && o.kind().equals(Offer.SERVICE) && Devices.isDevice(o.what()) && Devices.sortOf(o.what()).equals("storage"))) {
+            throw new IllegalArgumentException("only storage that a machine lends is given to be written to, by its name: hermod allow Kim tank/stick --write");
+        }
+        if (writes) for (var k : List.of("manage", "tokens", "up-to")) if (args.containsKey(k)) throw new IllegalArgumentException("--write goes with --when, --from and --for, and not with --" + k);
         if (args.containsKey("keep")) on = oneOffer(on);
-        var g = Grant.of(list().houseId(), w.who(need(args, "who")), on, now(), args.containsKey("manage") ? Grant.MANAGE : Grant.USE);
+        var g = writes ? Grant.of(list().houseId(), w.who(need(args, "who")), on, now(), Grant.USE, Grant.WRITE) : Grant.of(list().houseId(), w.who(need(args, "who")), on, now(), args.containsKey("manage") ? Grant.MANAGE : Grant.USE);
         var limits = new ArrayList<String>();
         if (args.containsKey("up-to")) {
             if (!(on instanceof Target.Offers o) || o.machineId().isEmpty()) throw new IllegalArgumentException("an amount to keep is for one machine, such as tank/storage: no machine knows what the others keep");

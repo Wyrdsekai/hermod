@@ -18,6 +18,7 @@ program called `library`. `hermod help` lists every command with its options.
 - [Folders from a phone](#folders-from-a-phone)
 - [A space of your own on a machine (a room)](#a-space-of-your-own-on-a-machine-a-room)
 - [A printer, a screen, speakers, a USB device](#a-printer-a-screen-speakers-a-usb-device)
+- [A USB stick or a scanner](#a-usb-stick-or-a-scanner)
 - [A camera or a microphone](#a-camera-or-a-microphone)
 - [Guests who are not at home](#guests-who-are-not-at-home)
 - [Programs and AI agents](#programs-and-ai-agents)
@@ -42,6 +43,9 @@ north                         here
 tv           RTX 4090 24 GB   free
              small-model      free
 ```
+
+Below that it says whether Hermod runs on Java on your own computer, or as a native program
+([INSTALL.md](INSTALL.md#hermod-without-a-java)). `hermod look tv` says it of another one.
 
 What the words in the last column mean:
 
@@ -193,6 +197,7 @@ What you can name after the person or group:
 | `tv` | everything that the machine `tv` lends |
 | `tv/cards`, `tank/storage`, `tank/rooms` | one kind of thing on one machine |
 | `tv/bigscreen` | one device of that machine, by the name it is lent under ([below](#a-printer-a-screen-speakers-a-usb-device)). A device is only ever given by its name: `tv` and `everything` do not include it. |
+| `north/stick --write` | what is on a USB stick that north lends, to copy files to it as well. Without `--write` it is for reading only ([below](#a-usb-stick-or-a-scanner)) |
 | `tank/eye` | your own camera or microphone on that machine, which only you can give ([below](#a-camera-or-a-microphone)) |
 | `tank/hand` | looking at that machine, saying "mine" there, and waking another machine from it |
 | `tank/upkeep` | asking that machine to update itself or restart ([below](#keeping-machines-up-to-date)) |
@@ -264,11 +269,11 @@ hermod back ~/photos --of 2026-12-01            # as it was on that day, placed 
 After the first copy, and regularly after that, some files are fetched back and compared with yours, so that you know
 the copies can really be read. The daily copy is made while you are logged in.
 
-With `sudo`, the copies are of the machine itself, such as its settings: `sudo hermod keep /etc`. They are kept with
-yours on the machine that lends the space, but locked with a key of the machine's own, which Hermod makes the first time
-and keeps in `/root/.config/hermod/keep.key`, where only the administrator can read it. Keep a copy of that file
-somewhere else: if the machine is lost, its copies cannot be read without it. To get them back on another machine, put
-the file there first.
+With `sudo`, the copies are of the machine itself, such as its settings: `sudo hermod keep /etc` (on a Mac,
+`sudo /opt/hermod/bin/hermod keep /etc`). They are kept with yours on the machine that lends the space, but locked with
+a key of the machine's own, which Hermod makes the first time and keeps in `/root/.config/hermod/keep.key`, where only
+the administrator can read it. Keep a copy of that file somewhere else: if the machine is lost, its copies cannot be
+read without it. To get them back on another machine, put the file there first.
 
 ```bash
 hermod kept tank             # who keeps how much on tank
@@ -326,7 +331,12 @@ A machine can lend what is attached to it: a printer, its speakers, its screen, 
 one of its USB ports. You print on the printer in the study from your laptop, play a film on the screen in the living
 room, or use a card reader that is plugged in somewhere else as if it were plugged into your own computer.
 
-In this version both computers must run Linux.
+A Linux computer can lend all of these. A Mac can lend its speakers and its screen, and
+[a camera and a microphone](#a-camera-or-a-microphone), and nothing else. You can use what others lend from a Linux
+computer and from a Mac; only a USB device as a whole (`hermod use`, below) needs Linux, because a Mac cannot be made to
+believe that something is plugged into it. A Windows computer neither lends devices nor uses those of others yet.
+
+The time for which you have a device of another computer is called a **loan**.
 
 **Lending.** Whoever runs the machine says what it lends, and gives each device a name. `--at` is the address of
 that machine on your network. Hermod says what it will put on the machine, and asks before it does.
@@ -364,12 +374,23 @@ hermod play song.mp3         # on the speakers you may use
 hermod show film.mp4         # on the screen you may use, with its sound
 ```
 
+`hermod play --what-plays-here` sends what your computer plays at the moment, and `hermod show --this-screen` what is on
+its screen, without sound. Ctrl-C ends it. Nothing of it is written to a disk.
+
+From a Mac this needs Hermod's helper, a small program of Hermod's own for Macs
+([INSTALL.md](INSTALL.md#the-camera-the-microphone-and-the-screen-of-a-mac) says how it gets there). macOS asks you once
+whether "Hermod" may record the screen and the sound; Hermod says what to click and waits for it. macOS asks again from
+time to time whether Hermod may still do it. With more than one display, the one with the menu bar is sent, and Hermod
+says so; `hermod show --this-screen --display 2` sends the second.
+
 If you may use more than one, say which: `hermod show film.mp4 --to bigscreen --on tv`. Ctrl-C ends a sound or a
 film. The file goes to the printer as it is, so the printer must be able to print that kind of file. Sound and
 video files of the usual kinds work (MP3, WAV, FLAC, OGG, MP4, MKV, WebM, MOV, AVI); your own computer needs the
 program `ffmpeg` for them, and Hermod tells you if it is missing.
 
-A USB device is borrowed for a time and then behaves as if it were plugged into your computer:
+For the files on a USB stick, and for a scanner, there is a simpler way: see [A USB stick or a
+scanner](#a-usb-stick-or-a-scanner). Any other USB device is borrowed for a time, by a Linux computer from a Linux
+computer, and then behaves as if it were plugged into yours:
 
 ```bash
 hermod use reader --on north              # it is yours for two hours
@@ -394,22 +415,128 @@ What to know:
 - **Sound and pictures appear in the session of whoever is logged in at that machine.** If nobody is logged in,
   nothing is played or shown.
 - **Sound plays as loud as it is sent.** Give speakers only to people you would let play music there.
+- **Sound also plays while a Mac is locked,** as long as somebody is logged in at it.
 - **Lending a screen is not remote control.** The borrower decides what the screen shows, such as a film. They do
   not see the desktop of that machine and cannot steer it.
 - **While something is shown, that screen does not go dark or lock.** A screen that was asleep is woken, and sleeps
   again when the film is over.
+- **On a Mac whose screen is locked, nothing is shown.** You are told so, and it works again when somebody there has
+  unlocked it. A Mac whose screen goes to sleep often locks itself as well. If only the guest account of a Mac is logged
+  in, that counts as nobody.
 - **One at a time.** While somebody has a device, others are told that it is in use. Of the USB devices of one
   machine, one is lent at a time.
 - **Not every USB device is lent.** Storage, printers, scanners and sound that only plays are. Keyboards, mice,
   hubs, Bluetooth adapters and readers for smart cards never are, nor a disk that the machine itself uses, nor the
   adapter its network runs through.
 
+## A USB stick or a scanner
+
+A stick stays plugged in where it is, and so does a scanner. That computer does what you ask, and only the files, or
+the picture of the page, come to you. This works for a USB stick, a USB disk, and a card in a USB card reader. A card
+slot that is built into a computer and is not a USB device cannot be lent.
+
+The computer that it is plugged into must run Linux. You can use it from a Linux computer or from a Mac.
+
+**Lending.** Plug it in first. `hermod look north` lists what is plugged into north; you can write the name that it
+shows there, or the two numbers (maker and product) that `lsusb` shows. Hermod says what it will do, and asks.
+
+```bash
+hermod lend north storage 0781:5581 --as stick --at 10.0.0.5     # what is on a USB stick
+hermod lend north scanner 04a9:190e --as glass --at 10.0.0.5     # a scanner
+```
+
+Then say who may use it, by its name:
+
+```bash
+hermod allow Kim north/stick                      # Kim may read it: see and copy everything that is on it
+hermod allow Lee north/stick --write --for 3d     # Lee may copy files to it as well
+hermod allow Kim north/glass
+```
+
+That a stick may be written to (`--write`) is said at a computer. From a phone you can give it for reading only.
+
+**At the computer that it is plugged into.** While a stick or a card reader is set up to be lent, this computer's own
+desktop does not show what is in it: otherwise the desktop would open each stick and each card as it is put in, and then
+nobody could borrow it. To use it yourself, say `hermod mine` there. It is taken back from whoever has it, and the
+desktop shows it to you like any other stick. When you are done, unmount it and say `hermod release`, or wait until the
+time of `hermod mine` is over: then it can be borrowed again, and the desktop hides it as soon as nobody has it open.
+`hermod lend north --not stick` gives it back to that desktop for good.
+
+**Using a stick.** Each of these asks for your PIN, borrows the stick, and gives it back when it is done. (If your
+computer has never used a device of another one, say `hermod borrows desk` for it once.)
+
+```bash
+hermod files                                 # what is on it
+hermod files photos                          # what is in one of its folders
+hermod fetch photos/beach.jpg                # copy a file from it into the folder you are in
+hermod fetch photos --into Pictures          # copy a whole folder, into your folder Pictures
+hermod put letter.pdf                        # copy a file to it
+hermod put holiday --into photos             # copy a folder to it, into its folder photos
+```
+
+If you may use more than one, say which, as in `hermod files --from stick --on north`, and for copying to it
+`hermod put letter.pdf --to stick --on north`. `hermod fetch /` copies all that is on it, into a
+new folder that is called like the stick: here, `stick`.
+
+To do several things without typing your PIN each time, borrow it for a while first, and give it back at the end:
+
+```bash
+hermod use stick --on north --write          # without --write, for reading only
+hermod use stick --on north --stop
+```
+
+**Scanning a page.** Lay it on the glass, and then:
+
+```bash
+hermod scan letter.png                       # an A4 page, in colour, 300 dots to an inch
+hermod scan letter.png --grey --dpi 150 --page letter
+```
+
+`--dpi` is 75, 100, 150, 200, 300 or 600; `--page` is `a4`, `a5`, `letter` or `legal`. The page comes as a PNG picture.
+
+What to know:
+
+- **Nothing is ever overwritten.** If a file or folder of that name is there already, on the stick or on your computer,
+  nothing is copied and Hermod says so.
+- **You can look, copy from it and copy to it, and nothing else.** Deleting, renaming, and opening the stick as a drive
+  on your computer are not possible.
+- **A copy that is interrupted is thrown away.** While it is on its way it is called `.hermod-` and some letters and
+  digits, `.part`. If the stick was pulled out in the middle, or one of the two computers was switched off, a file or
+  folder of that kind may be left; it is not whole, and you can delete it. The same can happen with a very large folder
+  on a very slow stick, when it takes longer than a minute to delete what had come of it.
+- **Before you pull the stick out,** say `hermod mine` at that computer. It takes the stick back, looks whether anybody
+  still has it open, and says whether it can be pulled out now. If something is still being written to it, wait a moment
+  and say it again. If somebody at that computer has it open, unmount it there first, as with any stick. Whoever copied
+  to it is told too, when they give it back, whether it can be pulled out.
+- **If somebody pulls the stick out in the middle,** or takes the card out of the reader, the loan is over, and whoever
+  was copying is told. A stick or card that was pulled out in the middle of a copy should be checked for errors by the
+  computer that it is used with next, as after any such accident. (Linux before version 5.15 does not notice a card that
+  is exchanged for another within a few seconds. There, what can be taken out is lent for reading only.)
+- **It is lent only while nobody there uses it.** If somebody there has the stick open, whoever wants to borrow it is
+  told so. Unmount it there first, and leave it plugged in. (On some desktops "eject" or "safely remove" switches the
+  stick off altogether: then pull it out and plug it in again.)
+- **It is known by the port that it is in.** Plugged in somewhere else, it has to be set up again. Of a card reader, any
+  card that is in it is lent, to everybody who was given an earlier one.
+- **Which sticks can be read.** Those that are formatted as FAT or exFAT, which is how sticks and memory cards are sold.
+  For a disk of another kind that is your own, whoever sets it up adds `--whatever-it-is`; of a disk formatted for
+  Linux, only the files that everybody may read are then lent.
+- **A disk that is divided into several parts, and a reader with several slots.** One part of one card is lent under one
+  name. Where more than one holds files, Hermod lists them with their slot, part and size, and says what to add:
+  `--slot 2` for the second slot of a reader, `--part 1` for the first part of a disk, or both. (A stick with several
+  parts was not yet tried on a real computer.)
+- **One way at a time.** The same stick is lent like this or as a USB device (above), not both.
+- **Whoever may scan gets whatever lies on the glass.** One page at a time; a feeder for many pages is not used.
+- **Not every scanner is found.** Hermod uses the programs for scanners that Linux has (SANE), through the USB cable.
+  Many newer scanners speak only a language of networks, also over USB, and those are not found yet. And no real scanner
+  was tried with this version, only the pretend one that SANE has for tests.
+
 ## A camera or a microphone
 
 A camera or a microphone belongs to one person. Only that person can let somebody else see or hear through it: not
 whoever made the house, not an admin, not whoever runs the machine it is on. Nobody else is told that it exists.
 
-In this version both computers must run Linux.
+The computer that has the camera runs Linux or is a Mac. You can see and hear through one from a Linux computer or from
+a Mac. What is different where the camera is a Mac's is [below](#a-camera-or-a-microphone-of-a-mac).
 
 **Setting it up.** Whoever administers the machine says which camera it is and whose. The owner must be somebody
 the house has confirmed ([People](#people)).
@@ -461,8 +588,8 @@ Not answering means no. An owner who does not want to be asked says `--no-asking
   whoever logs in later. If they cannot be told, it is not lent.
 - `hermod mine`, typed at that machine, switches it off at once. It stays off until the same person types
   `hermod release` there, or until the time they gave is over. Nobody can release it from another machine.
-- If nobody is logged in, the camera is still lent. Then only its own light shows that it is on, and a microphone
-  has no light.
+- If nobody is logged in at a Linux computer, the camera is still lent. Then only its own light shows that it is on, and
+  a microphone has no light. (A Mac's camera is not lent then.)
 
 What to know:
 
@@ -470,6 +597,49 @@ What to know:
 - **A camera is only on while somebody is looking.** A permission that is not being used records nothing.
 - **How long it was used** is shown by `hermod used`, to its owner and to whoever used it, and to nobody else.
 - **If the person is renamed,** the camera or microphone they were given stops, and its owner gives it again.
+
+### A camera or a microphone of a Mac
+
+The commands and the rules are the same, and Hermod's helper has to be on the Mac first
+([INSTALL.md](INSTALL.md#the-camera-the-microphone-and-the-screen-of-a-mac)).
+
+```bash
+hermod look south                                          # its cameras and microphones: built-in, usb, or a phone's
+hermod lend south camera --as eye --whose Kim --at 10.0.0.8
+hermod lend south microphone --as ear --whose Kim --at 10.0.0.8 --device usb
+```
+
+With more than one, `--device` says which: `built-in`, `usb`, or the longer name that Hermod shows when there are two of
+a kind. A Mac also offers the camera of an iPhone that is near it. Hermod never takes that one by itself, only when you
+say `--device phone`.
+
+These things are different, because macOS itself guards the camera and the microphone:
+
+- **Its owner allows it once, by a click at that Mac.** `hermod lend` says when to look at the screen: macOS asks
+  whether "Hermod" may use the camera. If the answer was no, macOS does not ask again; the owner switches Hermod on in
+  System Settings, Privacy & Security.
+- **It is lent only while its owner is logged in at the screen of that Mac.** With nobody logged in, or with somebody
+  else's account at the screen, it is not lent, and whoever asks is told only that it cannot be lent now.
+- **Say which account of the Mac is the owner's.** It is the one that is at the screen when you set it up, or the one
+  that you name: `--account kim`.
+- **A click on the notice ends the loan** at once, and nothing of that camera or microphone is lent for a minute. That
+  is your time to say `hermod mine`, which keeps it off for longer; otherwise whoever has the permission can borrow it
+  again.
+- **A video call does not end a loan.** If you begin one while somebody sees through that camera, both go on, and they
+  see what your camera sees during your call. macOS does not tell Hermod that another program has begun to use it. The
+  notice on your screen is what tells you; click on it, and their loan ends. Do not count on more for a microphone
+  either.
+- **Before a call that nobody else is to see, say `hermod mine`.** When a loan begins, Hermod does ask macOS whether
+  another program uses the camera or the microphone, and does not lend it if the answer is yes. Do not rely on that
+  alone.
+- **On a locked Mac** a loan can go on, as on Linux. The notice is under the lock then, and is seen once somebody
+  unlocks the Mac. The camera's own light is on all the while; a microphone has none.
+- **A screen saver hides the notice.** If the screen is locked with it, the loan goes on, as behind a lock. If it is
+  not, the loan ends after two seconds.
+- **The picture is as large as the camera gives it.** The camera built into a recent Mac gave 1920 by 1080 points, which
+  is more than a Linux computer sends (1280 by 720).
+
+What was tried on a real Mac, and what was not, is in [INSTALL.md](INSTALL.md#devices-on-a-mac).
 
 ## Guests who are not at home
 

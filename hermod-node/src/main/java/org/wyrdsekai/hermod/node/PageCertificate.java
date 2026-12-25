@@ -6,7 +6,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,7 +23,6 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The certificate with which the page is served. Either one that its owner has for a name of their own, or one that this
@@ -89,7 +87,7 @@ final class PageCertificate {
         byte[] curve = has(sec1, p256) ? p256 : has(sec1, p384) ? p384 : null;
         if (curve == null) throw new IOException("that key is on a curve that this does not know; it knows P-256 and P-384");
         byte[] kind = {0x06, 0x07, 0x2a, (byte) 0x86, 0x48, (byte) 0xce, 0x3d, 0x02, 0x01}; // a key of an elliptic curve
-        return der(0x30, joined(new byte[]{0x02, 0x01, 0x00}, der(0x30, joined(kind, curve)), der(0x04, sec1)));
+        return Certificates.der(0x30, new byte[]{0x02, 0x01, 0x00}, Certificates.der(0x30, kind, curve), Certificates.der(0x04, sec1));
     }
 
     private static boolean has(byte[] in, byte[] what) {
@@ -99,12 +97,6 @@ final class PageCertificate {
             return true;
         }
         return false;
-    }
-
-    private static byte[] joined(byte[]... parts) {
-        var out = new java.io.ByteArrayOutputStream();
-        for (var p : parts) out.writeBytes(p);
-        return out.toByteArray();
     }
 
     private static KeyStore stored(java.security.PrivateKey k, Certificate[] chain) throws GeneralSecurityException, IOException {
@@ -141,31 +133,33 @@ final class PageCertificate {
         // Phones were told to trust the authority. So it stays for as long as it is good, and only what it vouches for is made anew.
         boolean again = goesOn(file, secret, host);
         var pass = again ? Files.readString(secret).strip() : HexFormat.of().formatHex(new SecureRandom().generateSeed(16));
-        var work = Files.createTempDirectory(dir, "making");
-        var p12 = work.resolve("page.p12");
-        boolean ip = isAddress(host);
-        var name = (ip ? "ip:" : "dns:") + host;
+        var work = Files.createTempDirectory(dir, "making"); // for its owner only, like every temporary directory
+        var fresh = work.resolve("fresh");
         try {
-            // The authority may vouch for this one address (2.5.29.30, name constraints), and nobody may take it for more.
-            if (again) {
-                Files.copy(file, p12);
-                tool(pass, null, "-delete", "-alias", "page", "-keystore", p12.toString());
-            } else tool(pass, null, "-genkeypair", "-alias", "authority", "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "3650", "-dname", "CN=Hermod at " + host,
-                "-ext", "bc:critical=ca:true,pathlen:0", "-ext", "ku:critical=keyCertSign", "-ext", "2.5.29.30:critical=" + HexFormat.ofDelimiter(":").formatHex(onlyFor(host, ip)), "-keystore", p12.toString(), "-storetype", "PKCS12");
-            tool(pass, null, "-genkeypair", "-alias", "page", "-keyalg", "EC", "-groupname", "secp256r1", "-validity", Integer.toString(DAYS), "-dname", named(host), "-keystore", p12.toString());
-            var request = tool(pass, null, "-certreq", "-alias", "page", "-keystore", p12.toString());
-            var leaf = tool(pass, request, "-gencert", "-alias", "authority", "-validity", Integer.toString(DAYS), "-ext", "san=" + name, "-ext", "eku=serverAuth", "-ext", "ku:critical=digitalSignature", "-rfc", "-keystore", p12.toString());
-            tool(pass, leaf, "-importcert", "-alias", "page", "-noprompt", "-keystore", p12.toString());
+            var s = KeyStore.getInstance("PKCS12");
+            if (again) try (InputStream in = Files.newInputStream(file)) { s.load(in, pass.toCharArray()); }
+            else {
+                s.load(null, null);
+                var key = Certificates.key();
+                s.setKeyEntry("authority", key.getPrivate(), pass.toCharArray(), new Certificate[]{Certificates.authority(key, "CN=Hermod at " + host, host, 3650)});
+            }
+            var authority = (X509Certificate) s.getCertificate("authority");
+            var key = Certificates.key();
+            var leaf = Certificates.server(key.getPublic(), named(host), host, authority, (java.security.PrivateKey) s.getKey("authority", pass.toCharArray()), DAYS);
+            s.setKeyEntry("page", key.getPrivate(), pass.toCharArray(), new Certificate[]{leaf, authority});
+            var out = new ByteArrayOutputStream();
+            s.store(out, pass.toCharArray());
             if (!again) {
                 Files.deleteIfExists(file);
                 Files.deleteIfExists(secret);
                 KeyFile.writePrivate(secret, pass.getBytes(StandardCharsets.UTF_8));
             }
-            var fresh = work.resolve("fresh");
-            KeyFile.writePrivate(fresh, Files.readAllBytes(p12));
+            KeyFile.writePrivate(fresh, out.toByteArray());
             Files.move(fresh, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("no certificate could be made: " + e.getMessage());
         } finally {
-            Files.deleteIfExists(p12);
+            Files.deleteIfExists(fresh);
             Files.deleteIfExists(work);
         }
     }
@@ -186,62 +180,6 @@ final class PageCertificate {
 
     /** With spaces in it, or it would be taken for a name that the authority may not vouch for. */
     private static String named(String host) { return "CN=Page at " + host; }
-
-    static boolean isAddress(String host) { return host.matches("[0-9.]+|.*:.*"); }
-
-    /**
-     * Name constraints in DER. A limit for addresses says nothing of names, and one for names nothing of addresses, so
-     * there is one for each: this address and no name that there can be, or this name and no address.
-     */
-    private static byte[] onlyFor(String host, boolean ip) throws IOException {
-        if (ip) return der(0x30, der(0xa0, joined(der(0x30, der(0x87, network(host, 0xff))), der(0x30, der(0x82, NO_NAME.getBytes(StandardCharsets.US_ASCII))))));
-        return der(0x30, joined(der(0xa0, der(0x30, der(0x82, host.getBytes(StandardCharsets.US_ASCII)))), der(0xa1, joined(der(0x30, der(0x87, network("0.0.0.0", 0))), der(0x30, der(0x87, network("::", 0)))))));
-    }
-
-    /** Nothing can ever have a name that ends like this (RFC 2606). */
-    private static final String NO_NAME = "hermod.invalid";
-
-    private static byte[] network(String address, int mask) throws IOException {
-        var a = InetAddress.getByName(address).getAddress();
-        var out = java.util.Arrays.copyOf(a, a.length * 2);
-        java.util.Arrays.fill(out, a.length, out.length, (byte) mask);
-        return out;
-    }
-
-    private static byte[] joined(byte[] a, byte[] b) {
-        var out = java.util.Arrays.copyOf(a, a.length + b.length);
-        System.arraycopy(b, 0, out, a.length, b.length);
-        return out;
-    }
-
-    private static byte[] der(int tag, byte[] content) {
-        if (content.length > 255) throw new IllegalArgumentException("too long a name");
-        var out = new ByteArrayOutputStream();
-        out.write(tag);
-        if (content.length > 127) out.write(0x81);
-        out.write(content.length);
-        out.writeBytes(content);
-        return out.toByteArray();
-    }
-
-    private static byte[] tool(String pass, byte[] in, String... args) throws IOException {
-        var command = new java.util.ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "keytool").toString()));
-        command.addAll(List.of(args));
-        command.addAll(List.of("-storepass:env", "HERMOD_STORE"));
-        var b = new ProcessBuilder(command);
-        b.environment().put("HERMOD_STORE", pass);
-        var p = b.redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        try {
-            if (in != null) p.getOutputStream().write(in);
-            p.getOutputStream().close();
-            var out = p.getInputStream().readAllBytes();
-            if (!p.waitFor(30, TimeUnit.SECONDS) || p.exitValue() != 0) throw new IOException("no certificate could be made: " + new String(out, StandardCharsets.UTF_8).strip());
-            return out;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrupted");
-        }
-    }
 
     /** The authority as a file that a phone takes. */
     byte[] forPhones() throws IOException {

@@ -47,10 +47,12 @@ public final class OpenAiChatExecutor implements TaskExecutor {
      * @param baseUrl the endpoint, e.g. {@code http://127.0.0.1:8200}
      * @param timeout how long to wait before giving up on a request
      */
-    public OpenAiChatExecutor(String baseUrl, Duration timeout) {
+    public OpenAiChatExecutor(String baseUrl, Duration timeout) { this(baseUrl, timeout, Authorities.context()); }
+
+    OpenAiChatExecutor(String baseUrl, Duration timeout, javax.net.ssl.SSLContext believes) {
         this.baseUrl = baseUrl.replaceAll("/v1/?$", "").replaceAll("/$", "");
         this.timeout = timeout != null ? timeout : Duration.ofSeconds(120);
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).sslContext(believes).build();
     }
 
     @Override
@@ -106,6 +108,7 @@ public final class OpenAiChatExecutor implements TaskExecutor {
             return TaskResult.fail(envelope.envelopeId(), "cancelled");
         } catch (ExecutionException e) {
             if (e.getCause() instanceof CancellationException) return TaskResult.fail(envelope.envelopeId(), "cancelled");
+            if (e.getCause() instanceof java.io.IOException io && Authorities.said(io) instanceof Authorities.NotBelieved n) return TaskResult.fail(envelope.envelopeId(), n.getMessage());
             return TaskResult.fail(envelope.envelopeId(), "the inference endpoint failed: " + e.getCause().getClass().getSimpleName());
         } catch (Exception e) {
             return TaskResult.fail(envelope.envelopeId(), "the inference endpoint failed: " + e.getClass().getSimpleName());

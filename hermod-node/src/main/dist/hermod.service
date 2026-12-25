@@ -8,7 +8,7 @@ User=hermod
 Group=hermod
 ExecStart=/opt/hermod/bin/hermod serve
 Restart=always
-# Java ends with 143 when it is told to stop: that is a clean end, and the service is then stopped, not failed.
+# hermod ends with 143 when it is told to stop: that is a clean end, and the service is then stopped, not failed.
 SuccessExitStatus=143
 RestartSec=5
 RuntimeDirectory=hermod

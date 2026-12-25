@@ -80,12 +80,22 @@ final class Attached {
     static String lookOnMac(Nvidia.Run run) {
         var out = new StringBuilder();
         try {
-            var all = LocalSocket.JSON.readTree(run.run(List.of("system_profiler", "-json", "SPDisplaysDataType", "SPUSBHostDataType")));
+            var all = LocalSocket.JSON.readTree(run.run(List.of("system_profiler", "-json", "SPDisplaysDataType", "SPUSBHostDataType", "SPCameraDataType", "SPAudioDataType")));
             for (var chip : all.path("SPDisplaysDataType")) for (var d : chip.path("spdisplays_ndrvs")) {
                 var name = d.path("_name").asText().replaceFirst("^spdisplays_display$", "a display");
                 out.append("display  ").append(name).append(", ").append(d.path("_spdisplays_pixels").asText().replace(" ", "")).append(", ").append(d.path("spdisplays_online").asText().equals("spdisplays_yes") ? "on" : "off").append('\n');
             }
             for (var bus : all.path("SPUSBHostDataType")) devices(bus, out);
+            // Only of which kind they are, which is what 'hermod lend --device' takes: a phone's is called after a person.
+            for (var c : all.path("SPCameraDataType")) {
+                var is = c.path("_name").asText() + " " + c.path("spcamera_model-id").asText();
+                out.append("camera   ").append(is.contains("VendorID_") ? "usb" : is.matches(".*(iPhone|iPad).*") ? "phone, near it" : is.matches(".*(FaceTime|MacBook|iMac|Studio Display).*") ? "built-in" : "other").append('\n');
+            }
+            for (var group : all.path("SPAudioDataType")) for (var a : group.path("_items")) {
+                if (!a.has("coreaudio_device_input")) continue;
+                var by = a.path("coreaudio_device_transport").asText();
+                out.append("microphone ").append(a.path("_name").asText().matches(".*(iPhone|iPad).*") ? "phone, near it" : by.endsWith("_builtin") ? "built-in" : by.endsWith("_usb") ? "usb" : by.contains("bluetooth") ? "bluetooth" : "other").append('\n');
+            }
         } catch (IOException e) { /* then it says nothing of them */ }
         return out.toString();
     }

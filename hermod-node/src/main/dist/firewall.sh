@@ -9,6 +9,8 @@
 #   firewall.sh remove                                              close all of it
 # Every rule has the comment 'hermod', 'hermod-page', 'hermod-space', 'hermod-folders' or 'hermod-devices', and no other
 # rule is looked at.
+# On a Mac sudo keeps the PATH of whoever typed it, and on it can be folders that are not root's.
+[ "$(/usr/bin/uname -s 2>/dev/null)" != Darwin ] || { PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; }
 set -eu
 command -v ufw >/dev/null 2>&1 || { echo "hermod: no ufw here, so no rule is needed or made"; exit 0; }
 

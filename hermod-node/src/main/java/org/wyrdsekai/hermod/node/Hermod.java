@@ -94,6 +94,7 @@ public final class Hermod {
         hermod keep <folder> [--on tank]             copies of it on a machine that lends space, once a day, which only you can
                                                      read; hermod keep shows how it goes; --now, --stop <folder>, --tidy
                                                      with sudo, of the machine itself: sudo hermod keep /etc
+                                                     (on a Mac: sudo /opt/hermod/bin/hermod keep /etc)
         hermod back                                  which copies there are
         hermod back <folder or file> [--of 2026-12-01] [--to <folder>] [--from <machine>]
                                                      have it as it was, beside what is there; --test compares some files
@@ -123,6 +124,7 @@ public final class Hermod {
                                                      A USB device is taken here only if it says that it is storage, a
                                                      printer, a scanner or camera for pictures, or sound that only plays,
                                                      and the drivers here that would take it are for those.
+                                                     --write: storage that you may write to, to be written to as well.
                                                      --whatever-it-is: of any kind but a keyboard, a mouse, a hub,
                                                      Bluetooth, a reader for smart cards, a camera or a microphone, as if it
                                                      were plugged in here by hand; only where this machine was set up so
@@ -132,7 +134,8 @@ public final class Hermod {
         hermod play <file> [--to sound] [--on tank]  play the sound of a file on the speakers of another machine;
                                                      --what-plays-here: what this machine plays, until you end it
         hermod show <file> [--to tv] [--on tank]     show a video file, with its sound, on the screen of another machine;
-                                                     --this-screen: what is on this one, without sound, until you end it
+                                                     --this-screen: what is on this one, without sound, until you end it.
+                                                     On a Mac with more than one display, --display 2 says which
                                                      These three need neither --to nor --on where you may use only one such
                                                      device. One that you have borrowed with 'hermod use' they use and leave
                                                      to you; any other they borrow, with your PIN, and give back at the end,
@@ -145,6 +148,17 @@ public final class Hermod {
                                                      you get one only when its owner gave it to you. If they did not, they are
                                                      told that you asked, where they want that. For ten minutes, unless you say
                                                      --for 1h, twelve hours at most; given back like the three above
+        hermod files [folder] [--from stick] [--on tank]
+                                                     what is on a stick, a disk or a card that a machine of the house lends
+        hermod fetch <file or folder>... [--from stick] [--on tank] [--into <folder here>]
+                                                     copy it from there; / is all that is on it
+        hermod put <file or folder>... [--to stick] [--on tank] [--into <folder there>]
+                                                     copy it to there, where you were given it to write to as well
+        hermod scan <file.png> [--from glass] [--on tank] [--grey] [--dpi 300] [--page a4]
+                                                     scan one page on a scanner of another machine. --dpi: 75, 100, 150, 200,
+                                                     300 or 600; --page: a4, a5, letter or legal
+                                                     These four borrow and give back as the ones above do. Nothing is written
+                                                     over, at neither end, and a copy that is cut short is thrown away
         hermod asks                                  who asks for a camera or a microphone of yours, on any machine
         hermod allow <person> <machine>/<its name> --once
                                                      yes, for ten minutes. Or for longer, with --for 30d, and at set
@@ -166,15 +180,30 @@ public final class Hermod {
         hermod lend <machine> screen --as <name> [--at <its address>]
                                                      the same for a printer of that machine, by the name of its queue there;
                                                      for its sound; and for its screen with its sound. What is played or shown
-                                                     plays and shows in the session of whoever is logged in there
+                                                     plays and shows in the session of whoever is logged in there. A Mac
+                                                     lends these last two, a camera and a microphone, and nothing else
         hermod lend <machine> camera --as <name> --whose <person> [--device video0] [--no-asking] [--at <its address>]
         hermod lend <machine> microphone --as <name> --whose <person> [--device hw:Webcam,0] [--no-asking] [--at <its address>]
                                                      a camera or a microphone of that machine, as that person's own: they alone
                                                      can give it, and nobody is told that it is there. --no-asking: they are told
-                                                     of nobody who asks for it
+                                                     of nobody who asks for it. Of a Mac: --device built-in, or usb, and
+                                                     --account <name>, that person's account there, if it is not the one that
+                                                     is at its screen now
+        hermod lend <machine> storage <maker:product, or its name> --as <name> [--slot 2] [--part 1] [--at <its address>] [--whatever-it-is]
+        hermod lend <machine> scanner <maker:product, or its name> --as <name> [--at <its address>]
+                                                     what is on a stick, a disk or a card in a reader that is plugged into that
+                                                     machine now; or a scanner. The machine does what whoever borrows it asks, and
+                                                     only the files, or the picture, cross. For reading only, unless you say
+                                                     so when you give it: hermod allow Kim tank/stick --write.
+                                                     --slot, --part: which slot of a card reader, and which part of a disk,
+                                                     where more than one holds files; what is there is listed.
+                                                     While it is set up, that machine's desktop does not show it: hermod mine,
+                                                     said there, gives it to whoever is there, and hermod release back
+                                                     --whatever-it-is: also with another file system than FAT and exFAT
         hermod borrows <machine> [--whatever-it-is] [--not --remove]
                                                      people at that machine may borrow USB devices of the house there;
-                                                     --whatever-it-is: of any kind, where the person who borrows says so too
+                                                     --whatever-it-is: of any kind, where the person who borrows says so too.
+                                                     At a Mac they use everything else that is lent, and no USB device as such
         hermod folders [--on tank]                   folders that your phone or computer carries to a machine of the house
                                                      with Syncthing, locked so that only your devices can read them; it
                                                      says how to begin. --device <its id>: that device is yours;
@@ -202,8 +231,14 @@ public final class Hermod {
                                                      put it on another and that into the house; it looks and asks first.
                                                      --me: you are known there too, with a key of its own and your PIN;
                                                      --comes-and-goes: a laptop, whose absence is not worth a word
-                                                     Linux, a Mac or Windows; for Windows a Java can be brought along:
-                                                     --runtime <its zip>
+                                                     Linux, a Mac or Windows. The Java that ./scripts/fetch-java.sh made
+                                                     for that kind of machine goes along, or the one that you name:
+                                                     --runtime <the file>; --runtime none: none, and it runs on the
+                                                     Java 21 or later that the machine has
+                                                     --native: hermod as one native program, which needs no Java, on
+                                                     Linux with an Intel or AMD processor. ./scripts/build-native.sh
+                                                     or ./scripts/fetch-native.sh brings it. A machine keeps the kind
+                                                     that it has; --java puts the one on Java there again
         hermod updates                               which updates wait for each machine
         hermod update <machine> [--all]              bring it up to date, after looking and asking; the kernel, drivers
                                                      and the like only with --all
@@ -250,9 +285,12 @@ public final class Hermod {
         var words = new ArrayList<String>();
         var options = new TreeMap<String, String>();
         read(typed, words, options);
+        if (options.containsKey("end-after")) endWithin(options.remove("end-after"));
         var command = words.isEmpty() ? "help" : words.get(0);
         switch (command) {
-            case "serve" -> serve();
+            case "serve" -> { timesInTheLog(); serve(); }
+            case "ready" -> { var not = new ArrayList<String>(); ask("ready", Map.of()).path("not").forEach(n -> not.add(n.asText())); if (!not.isEmpty()) System.out.println(String.join(", ", not)); } // for them too: what does not work yet
+            case "can-read" -> KeptHere.read(Home.here(), Clock.systemUTC().instant()); // for the install scripts, before they stop the hermod that is there
             case "help" -> System.out.print(HELP);
             case "status" -> {
                 System.out.print(status(ask("status", Map.of())));
@@ -347,7 +385,7 @@ public final class Hermod {
                     break;
                 }
                 boolean oneOfAKind = words.size() >= 3 && List.of("speakers", "screen").contains(words.get(2)); // a machine has one of each, and nothing more is said of it
-                if ((oneOfAKind ? words.size() != 3 : words.size() < 4) || !options.containsKey("as")) throw new Usage("hermod lend <machine> usb <maker:product, or what 'hermod look <machine>' calls it> --as <name> [--at <its address>] [--whatever-it-is]\n       hermod lend <machine> printer <queue> --as <name> [--at <its address>]\n       hermod lend <machine> speakers --as <name> [--at <its address>], or screen --as <name> [--at <its address>]\n       hermod lend <machine> camera --as <name> --whose <person>, or microphone --as <name> --whose <person>");
+                if ((oneOfAKind ? words.size() != 3 : words.size() < 4) || !options.containsKey("as")) throw new Usage("hermod lend <machine> usb <maker:product, or what 'hermod look <machine>' calls it> --as <name> [--at <its address>] [--whatever-it-is]\n       hermod lend <machine> printer <queue> --as <name> [--at <its address>]\n       hermod lend <machine> speakers --as <name> [--at <its address>], or screen --as <name> [--at <its address>]\n       hermod lend <machine> camera --as <name> --whose <person>, or microphone --as <name> --whose <person>\n       hermod lend <machine> storage <maker:product, or its name> --as <name> [--slot 2] [--part 1] [--whatever-it-is], or scanner <maker:product, or its name> --as <name>");
                 var which = String.join(" ", words.subList(3, words.size()));
                 at(List.of("lend", machine), "lend", (name, i) -> i.lend(name, words.get(2), which, options));
             }
@@ -385,6 +423,7 @@ public final class Hermod {
                 }
             }
             case "see" -> receives(command, words, options);
+            case "files", "fetch", "put", "scan" -> works(command, words, options);
             case "devices" -> {
                 if (words.size() != 1) throw new Usage("hermod devices [--on <machine>]");
                 System.out.print(devices(ask("devices", options.containsKey("on") ? Map.of("machine", options.get("on")) : Map.of())));
@@ -569,7 +608,7 @@ public final class Hermod {
                     var done = ask("sign", Map.of("plan", p.path("plan").asText(), "passphrase", passphrase));
                     if (done.has("given")) { // its key goes to the machine that it lives on, and is kept nowhere else
                         var there = machine(done.path("given").path("machine").asText());
-                        System.out.println(there.shell().run("sudo -n /usr/local/bin/hermod program-take", done.path("given").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).strip());
+                        System.out.println(there.shell().run("sudo -n /opt/hermod/bin/hermod program-take", done.path("given").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).strip());
                     } else {
                         System.out.println(done.path("text").asText());
                     }
@@ -630,6 +669,26 @@ public final class Hermod {
         if (command.equals("see")) s.see(words.get(1), options); else s.hear(words.get(1), options);
     }
 
+    /** What is done with storage or a scanner that a machine of the house lends, as oneself. */
+    private static void works(String command, List<String> words, Map<String, String> options) throws IOException {
+        if (command.equals("files") ? words.size() > 2 : command.equals("scan") ? words.size() != 2 : words.size() < 2) throw new Usage(switch (command) {
+            case "files" -> "hermod files [folder on it] [--from <its name>] [--on <machine>]";
+            case "fetch" -> "hermod fetch <file or folder on it>... [--from <its name>] [--on <machine>] [--into <folder here>]";
+            case "put" -> "hermod put <file or folder here>... [--to <its name>] [--on <machine>] [--into <folder on it>]";
+            default -> "hermod scan <file.png> [--from <its name>] [--on <machine>] [--grey] [--dpi 300] [--page a4]";
+        });
+        if (System.getProperty("user.name").equals("root")) throw new IllegalArgumentException("root borrows nothing: ask as yourself, without sudo");
+        var s = new Sending(Hermod::ask, Hermod::secret, System.out::println, System.getenv());
+        Runtime.getRuntime().addShutdownHook(new Thread(s::over)); // also when it is ended with Ctrl-C: what is not whole goes, and what it borrowed is given back
+        var given = words.subList(1, words.size());
+        switch (command) {
+            case "files" -> s.files(given.isEmpty() ? "" : given.get(0), options);
+            case "fetch" -> s.fetch(given, options);
+            case "put" -> s.put(given, options);
+            default -> s.scan(given.get(0), options);
+        }
+    }
+
     /** What was typed, as words and as options. Some options take no value, and some only after some commands. */
     static void read(List<String> typed, List<String> words, Map<String, String> options) {
         boolean rooms = !typed.isEmpty() && List.of("room", "rooms", "share-rooms").contains(typed.get(0));
@@ -638,6 +697,7 @@ public final class Hermod {
         boolean devices = !typed.isEmpty() && List.of("lend", "borrows").contains(typed.get(0));
         boolean shares = !typed.isEmpty() && List.of("lend", "share-device").contains(typed.get(0));
         boolean allow = !typed.isEmpty() && typed.get(0).equals("allow");
+        boolean install = !typed.isEmpty() && typed.get(0).equals("install");
         for (int i = 0; i < typed.size(); i++) {
             var t = typed.get(i);
             if (!t.startsWith("--")) { words.add(t); continue; }
@@ -648,6 +708,9 @@ public final class Hermod {
                 || sends && List.of("what-plays-here", "this-screen").contains(name)
                 || shares && name.equals("no-asking")
                 || allow && name.equals("once")
+                || install && List.of("native", "java").contains(name)
+                || (use || allow) && name.equals("write")
+                || !typed.isEmpty() && typed.get(0).equals("scan") && name.equals("grey")
                 || use && List.of("stop", "whatever-it-is").contains(name)) options.put(name, "yes"); // and elsewhere --stop says what
             else if (i + 1 < typed.size()) options.put(name, typed.get(++i));
             else throw new Usage("after " + t + " comes a value");
@@ -660,6 +723,18 @@ public final class Hermod {
     }
 
     private static JsonNode ask(String what, Map<String, String> args) throws IOException { return LocalSocket.ask(Home.here().socket(), what, args); }
+
+    /** For whoever cannot wait for ever, as an install that has stopped the older hermod: whatever this is asked, it has ended by then. */
+    private static void endWithin(String seconds) {
+        if (!seconds.matches("[1-9][0-9]{0,4}")) throw new Usage("--end-after takes a number of seconds");
+        var t = new Thread(() -> {
+            try { Thread.sleep(Long.parseLong(seconds) * 1000); } catch (InterruptedException e) { return; }
+            System.err.println("hermod: no answer within " + seconds + " seconds");
+            Runtime.getRuntime().halt(124);
+        }, "hermod-within");
+        t.setDaemon(true);
+        t.start();
+    }
 
     private static void serve() throws Exception {
         var program = new Program(Home.here(), Clock.systemUTC(), Cards.here());
@@ -740,6 +815,10 @@ public final class Hermod {
         var machine = u.path("machine").asText();
         if (!u.path("borrowed").asBoolean()) {
             if (machine.isEmpty()) return "given back here; the machines that lend " + name + " were told\n";
+            if (!u.path("back").asBoolean(true) && List.of("speakers", "screen").contains(u.path("sort").asText())) return "given back to " + machine + ", but what plays or shows there has not ended yet; that machine goes on trying to end it\n";
+            if (!u.path("back").asBoolean(true)) return "given back to " + machine + ", which has not let go of it yet: leave " + name + " plugged in there for a while. hermod mine, typed there, says when it can be pulled out\n";
+            if (u.path("told").asBoolean() && u.path("unknown").asBoolean()) return "given back; whether " + machine + " has let go of it is not known: leave " + name + " plugged in there. hermod mine, typed there, says when it can be pulled out\n";
+            if (u.path("unplug").asBoolean()) return "given back to " + machine + ". It can be pulled out there now\n";
             return u.path("told").asBoolean() ? "given back to " + machine + "\n" : "given back here; " + machine + " could not be told, and takes it back when its time is over\n";
         }
         return name + " of " + machine + " is yours until " + u.path("ends").asText() + ". Whoever is at " + machine + " can take it back before.\n"
@@ -747,6 +826,8 @@ public final class Hermod {
                 case "printer" -> "  To print on it: hermod print <file> --to " + name + " --on " + machine + "\n";
                 case "speakers" -> "  To play on them: hermod play <file> --to " + name + " --on " + machine + "\n";
                 case "screen" -> "  To show something on it: hermod show <file> --to " + name + " --on " + machine + "\n";
+                case "storage" -> "  To see what is on it: hermod files --from " + name + " --on " + machine + "\n  To copy from it, or to it: hermod fetch <file> --from " + name + ", hermod put <file> --to " + name + "\n";
+                case "scanner" -> "  To scan a page: hermod scan <file.png> --from " + name + " --on " + machine + "\n";
                 case "camera" -> "  To see through it: hermod see " + name + " --on " + machine + "\n";
                 case "microphone" -> "  To hear through it: hermod hear " + name + " --on " + machine + "\n";
                 default -> "";
@@ -936,7 +1017,7 @@ public final class Hermod {
      */
     private static void sudoFirst() throws IOException {
         try {
-            if (new ProcessBuilder("sudo", "-n", "true").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0) return;
+            if (new ProcessBuilder("sudo", "-n", "/bin/sh", "-c", ":").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0) return;
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
         new ProcessBuilder("sudo", "-v").inheritIO().start().onExit().join();
     }
@@ -957,7 +1038,7 @@ public final class Hermod {
     private static void uninstall(List<String> words, Map<String, String> options) throws Exception {
         if (options.containsKey("here")) {
             if (!typed("Take hermod off this machine, with everything it kept here? (yes) ").equals("yes")) return;
-            var command = new ArrayList<>(List.of("sudo", "sh", "/opt/hermod/uninstall.sh"));
+            var command = new ArrayList<>(List.of("sudo", "/bin/sh", "/opt/hermod/uninstall.sh"));
             if (options.containsKey("with-the-house-key")) command.add("--with-the-house-key");
             System.exit(new ProcessBuilder(command).inheritIO().start().waitFor());
         }
@@ -965,7 +1046,7 @@ public final class Hermod {
         var host = "";
         for (var h : ask("hosts", Map.of()).path("hosts")) if (h.path("name").asText().equalsIgnoreCase(words.get(1))) host = h.path("host").asText();
         boolean lost = options.containsKey("lost");
-        if (host.isEmpty() && !lost) throw new IllegalArgumentException("it was not installed from here, so it cannot be reached. There: sudo sh /opt/hermod/uninstall.sh; and here: hermod uninstall " + words.get(1) + " --lost");
+        if (host.isEmpty() && !lost) throw new IllegalArgumentException("it was not installed from here, so it cannot be reached. There: sudo /bin/sh /opt/hermod/uninstall.sh; and here: hermod uninstall " + words.get(1) + " --lost");
         new Install(lost ? (c, in) -> "" : Install.ssh(host), Hermod::ask, Hermod::typed, System.out::println, others()).uninstall(words.get(1), lost, options.getOrDefault("without", ""));
     }
 
@@ -984,7 +1065,7 @@ public final class Hermod {
     private static void restore(Map<String, String> options) throws IOException {
         if (!options.containsKey("from")) throw new Usage("say from which machine of the house the list comes: --from <ssh name>");
         if (ask("status", Map.of()).path("house").asText("").length() > 0) throw new IllegalArgumentException("this machine belongs to a house already");
-        options.put("given", Install.ssh(options.remove("from")).run("sudo -n /usr/local/bin/hermod list", new byte[0]));
+        options.put("given", Install.ssh(options.remove("from")).run("sudo -n /opt/hermod/bin/hermod list", new byte[0]));
         if (!options.containsKey("machine")) options.put("machine", java.net.InetAddress.getLocalHost().getHostName().split("\\.")[0]);
         options.put("words", secret("The 24 words from the paper: "));
         OwnerSecret.fromWords(options.get("words")); // a word that was written wrong is better found now
@@ -1004,6 +1085,13 @@ public final class Hermod {
         System.out.println("\nWrite these 24 words on paper, now. They are the only thing that brings the keys of " + of + " back,\nwhoever has them can do all you can, and they are not shown again.\n");
         for (int i = 0; i < words.size(); i++) System.out.printf("%4d. %-10s%s", i + 1, words.get(i).asText(), i % 4 == 3 ? "\n" : "");
         System.out.println();
+    }
+
+    /** On Linux the system writes down when each line came. launchd on a Mac puts what is said into a file as it is, so there each line says it itself. Before the first line of the log. */
+    static void timesInTheLog() {
+        if (!OnAMac.here()) return;
+        System.setProperty("org.slf4j.simpleLogger.showDateTime", "true");
+        System.setProperty("org.slf4j.simpleLogger.dateTimeFormat", "yyyy-MM-dd HH:mm:ss");
     }
 
     // ── typing ──
@@ -1036,7 +1124,9 @@ public final class Hermod {
     // ── showing ──
 
     static String status(JsonNode s) {
-        if (s.path("house").asText().isEmpty()) return "this machine belongs to no house yet: hermod house create\n";
+        var runs = "";
+        for (var k : Kind.values()) if (k.word.equals(s.path("runs").asText())) runs = "Hermod runs " + k.how + " here.\n";
+        if (s.path("house").asText().isEmpty()) return "this machine belongs to no house yet: hermod house create\n" + runs;
         var rows = new ArrayList<String[]>();
         for (var m : s.path("machines")) {
             boolean there = m.path("there").asBoolean();
@@ -1059,7 +1149,7 @@ public final class Hermod {
         for (var x : s.path("senses")) out.append("A ").append(x.asText()).append(" of this machine is being used through Hermod. To end it: hermod mine\n");
         if (s.path("person").asText().isEmpty()) out.append("The house does not know you on this machine, so this is all you see: hermod hello <your name>\n");
         if (s.path("carrier").asText().isEmpty()) out.append(s.path("carriers").asInt() == 0 ? "No machine carries messages for the house yet, so the others cannot be heard.\n" : "No message server answers, so the others cannot be heard now.\n");
-        return out.toString();
+        return out.append(runs).toString();
     }
 
     /** Digits in fours, so that two people can read them to each other. */

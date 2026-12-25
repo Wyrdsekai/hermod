@@ -12,7 +12,7 @@ android {
         minSdk = 33
         targetSdk = 36
         versionCode = 1
-        versionName = "0.3.0"
+        versionName = "0.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -26,7 +26,7 @@ kotlin {
 }
 
 dependencies {
-    implementation("org.wyrdsekai:hermod-phone:0.3.0")
+    implementation("org.wyrdsekai:hermod-phone:0.4.0")
     implementation("androidx.activity:activity:1.10.1")
     // Reads the QR code with the camera, on the phone itself.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

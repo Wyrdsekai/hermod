@@ -61,7 +61,7 @@ final class Senses {
     /** How many digits of the sum stand behind that: as many as a name of private data has room for. */
     private static final int DIGITS = 26;
     /** What a camera or a microphone is, as root's helper worked it out when it was set up ({@code devices.sh add}): where it is plugged in, its maker and product, its serial number; and not the number that the system gives it today. */
-    static final Pattern WHICH = Pattern.compile("[A-Za-z0-9:._+-]{1,100}/([0-9a-f]{4}:[0-9a-f]{4}|-)/[A-Za-z0-9:._+-]{1,100}/[0-9]{1,2}");
+    static final Pattern WHICH = Pattern.compile("[A-Za-z0-9:._+-]{1,100}/([0-9a-f]{4}:[0-9a-f]{4}|-)/[A-Za-z0-9:._+-]{1,100}/[0-9]{1,2}(\\.[0-9]{1,2})?");
     /** In the place of one that is not here: whoever asks for it is given as much work as for one that is. */
     private static final Home.SharedDevice NOBODYS = new Home.SharedDevice("", "camera", "", "", 0, "", DATA + "0".repeat(DIGITS), "", false);
 
@@ -196,7 +196,12 @@ final class Senses {
             if (open) keep(l, it == null ? NOBODYS : it, personId, machineId);
             throw new IllegalArgumentException(NOT_YOURS);
         }
-        return devices.asked(Devices.what(it), personId, machineId, asks).put("sort", it.sort());
+        try {
+            return devices.asked(Devices.what(it), personId, machineId, asks).put("sort", it.sort());
+        } catch (IOException wrong) { // what only its owner can change, only they are told: to anybody else it would say what kind of machine it is on
+            if (personId.equals(it.owner()) && wrong.getCause() instanceof SenseCarrier.ForItsOwner why) throw new IllegalArgumentException(why.getMessage(), why);
+            throw wrong;
+        }
     }
 
     /**

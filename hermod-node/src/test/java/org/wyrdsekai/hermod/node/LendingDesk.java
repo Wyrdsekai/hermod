@@ -20,13 +20,14 @@ final class LendingDesk implements AutoCloseable {
     final Trial desk;
     final PretendCarrier carrier = new PretendCarrier();
     final PretendWay way = new PretendWay();
+    final org.wyrdsekai.hermod.SigningKey houseKey;
     final String kim;
     final String lee;
 
     LendingDesk(Path dir) throws Exception {
         desk = new Trial(dir, clock);
         desk.program.addressPort = 0;
-        desk.makeHouse();
+        houseKey = OwnerSecret.fromWords(desk.makeHouse()).houseKey();
         desk.says("kid", "hello", "name", "Kim", "pin", "1111");
         desk.change("sam", "2468", "let-in", "name", "Kim");
         desk.says("lee", "hello", "name", "Lee", "pin", "3333");

@@ -52,6 +52,8 @@ final class Lending {
         Map<String, Offer> offers = new LinkedHashMap<>();
         Instant asked = Instant.EPOCH;
         boolean answers = true;
+        /** Said once, and not every five seconds. */
+        boolean disbelieved;
         int loaded;
         /** The models that are in memory only because a loan asked for them. */
         final Set<String> forLoans = new HashSet<>();
@@ -219,7 +221,7 @@ final class Lending {
                 tell();
             }
         } catch (IOException e) {
-            return new LlamaSwap.Answer(null, "the model server does not answer", false);
+            return new LlamaSwap.Answer(null, e instanceof Authorities.NotBelieved ? e.getMessage() : "the model server does not answer", false);
         }
         try {
             return work.apply(runner.server);
@@ -329,6 +331,7 @@ final class Lending {
                 }
             }
             r.answers = true;
+            r.disbelieved = false;
             var loaded = r.server.loaded();
             int theirs = 0;
             synchronized (this) { r.loaded = loaded.size(); }
@@ -347,6 +350,8 @@ final class Lending {
             synchronized (this) { r.forLoans.retainAll(loaded.keySet()); keepLoans(); }
             return theirs;
         } catch (IOException e) {
+            if (e instanceof Authorities.NotBelieved && !r.disbelieved) log.warn("hermod: the models of {} are not lent: {}", r.shared.url(), e.getMessage());
+            r.disbelieved = e instanceof Authorities.NotBelieved;
             synchronized (this) {
                 r.answers = false;
                 r.offers = new LinkedHashMap<>(); // nobody can be lent what does not answer

@@ -450,7 +450,9 @@ class Giving(private val phone: Phone, private val checks: Checks, keeps: Keeps)
         // A device that the machine lends: its sort is what the machine with the page says, and is read by the person as it is signed.
         val device = list(ask("status", emptyMap()), "machines").filter { it.text("name").equals(name, ignoreCase = true) }.flatMap { list(it, "offers") }.map { it.text("what") }
             .firstOrNull { it.substringAfter(':', "") == named && it.substringBefore(':') in DEVICES } ?: throw NotSigned("this phone does not see that $name lends '$named'. $ELSEWHERE")
-        return offers("service", device, "use " + DEVICES.getValue(device.substringBefore(':')) + " " + named + " of " + name, "$id/$named", id)
+        // Of storage, the use of it alone is to read it; that it may be written to is given at a computer, and never from here.
+        val does = if (device.startsWith("storage:")) "read what is on " else "use "
+        return offers("service", device, does + DEVICES.getValue(device.substringBefore(':')) + " " + named + " of " + name, "$id/$named", id)
     }
 
     // ── a further phone of one's own, and somebody new ──
@@ -624,7 +626,7 @@ class Giving(private val phone: Phone, private val checks: Checks, keeps: Keeps)
         val KNOWN = setOf("change", "who", "what", "for", "when", "from", "tokens", "times", "to", "called", "at", "sort", "seed", "once", "named")
         val KINDS = mapOf("models" to "model", "cards" to "card", "storage" to "storage", "services" to "service")
         val SERVICES = mapOf("rooms" to "have a room on %", "hand" to "ask % how it is, and keep it for themself or give it back", "upkeep" to "have % bring itself up to date and start again")
-        val DEVICES = mapOf("usb" to "the usb device", "printer" to "the printer", "speakers" to "the speakers", "screen" to "the screen")
+        val DEVICES = mapOf("usb" to "the usb device", "printer" to "the printer", "speakers" to "the speakers", "screen" to "the screen", "storage" to "the storage", "scanner" to "the scanner")
 
     }
 }

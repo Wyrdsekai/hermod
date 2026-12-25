@@ -68,6 +68,13 @@ class WhatIsPluggedInIsToldOnlyToWhoAsksTest {
     }
 
     @Test
+    void of_a_macs_cameras_and_microphones_only_the_kind_is_told_and_never_whose_phone_it_is() {
+        var said = "{\"SPCameraDataType\":[{\"_name\":\"FaceTime HD Camera\",\"spcamera_model-id\":\"FaceTime HD Camera\"},{\"_name\":\"C270\",\"spcamera_model-id\":\"UVC Camera VendorID_1133 ProductID_2085\"},{\"_name\":\"Sam's iPhone Camera\",\"spcamera_model-id\":\"iPhone17,1\"}],"
+            + "\"SPAudioDataType\":[{\"_items\":[{\"_name\":\"Speakers\",\"coreaudio_device_output\":2,\"coreaudio_device_transport\":\"coreaudio_device_type_builtin\"},{\"_name\":\"Microphone\",\"coreaudio_device_input\":1,\"coreaudio_device_transport\":\"coreaudio_device_type_builtin\"},{\"_name\":\"Sam's iPhone Microphone\",\"coreaudio_device_input\":1},{\"_name\":\"C270\",\"coreaudio_device_input\":1,\"coreaudio_device_transport\":\"coreaudio_device_type_usb\"}]}]}";
+        assertThat(Attached.lookOnMac(q -> said)).isEqualTo("camera   built-in\ncamera   usb\ncamera   phone, near it\nmicrophone built-in\nmicrophone phone, near it\nmicrophone usb\n");
+    }
+
+    @Test
     void a_system_that_tells_nothing_has_nothing() {
         assertThat(new Attached(sys.resolve("nowhere")).look()).isEmpty();
     }

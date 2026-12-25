@@ -946,7 +946,7 @@ class ACameraIsSentByAUnitThatHasThatOneDeviceAndNothingElseTest {
         m.ran();
         assertThat(m.root("try").out()).as("a machine that lends nothing").isEqualTo("ok\n");
         assertThat(m.ran()).isEmpty();
-        assertThat(Files.readString(Path.of("src/main/dist/install.sh"))).contains("if [ -d /etc/hermod-devices ]; then sh /opt/hermod/devices.sh try ");
+        assertThat(Files.readString(Path.of("src/main/dist/install.sh"))).contains("if [ -d \"$tree/etc/hermod-devices\" ]; then within $((patience * 3)) sh \"$now/devices.sh\" try ");
     }
 
     @Test

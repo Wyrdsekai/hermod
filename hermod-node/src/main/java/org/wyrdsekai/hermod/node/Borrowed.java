@@ -166,13 +166,16 @@ final class Borrowed implements AutoCloseable {
      * @param allowed what the person who borrows allowed here, for the carrier at this end alone: never sent to the
      *                machine that lends, and never taken from it
      */
-    ObjectNode use(String personId, String machineId, String what, int minutes, Map<String, String> allowed, Door door) throws IOException { return use(personId, "", machineId, what, minutes, allowed, door); }
+    ObjectNode use(String personId, String machineId, String what, int minutes, Map<String, String> allowed, Door door) throws IOException { return use(personId, "", machineId, what, minutes, allowed, false, door); }
 
     /**
      * @param account the account of this machine from which they ask, as the system told this service, and never as a
      *                word of what was asked: what takes a stream lets that one in, and no other
      */
-    ObjectNode use(String personId, String account, String machineId, String what, int minutes, Map<String, String> allowed, Door door) throws IOException {
+    ObjectNode use(String personId, String account, String machineId, String what, int minutes, Map<String, String> allowed, Door door) throws IOException { return use(personId, account, machineId, what, minutes, allowed, false, door); }
+
+    /** @param writes whether the machine that lends is asked for a loan that may write */
+    ObjectNode use(String personId, String account, String machineId, String what, int minutes, Map<String, String> allowed, boolean writes, Door door) throws IOException {
         var carrier = carriers.get(Devices.sortOf(what));
         if (carrier == null) throw new IllegalArgumentException("this machine cannot borrow that yet");
         var key = key(machineId, what, personId);
@@ -193,12 +196,12 @@ final class Borrowed implements AutoCloseable {
             Borrow b;
             try {
                 asked = true; // from here on it may have been let in there, whether or not an answer comes
-                var answer = checked(LocalSocket.JSON.readTree(door.ask(Map.of("open", "", "certificate", keys.shown(), "for", Integer.toString(minutes)))), minutes);
+                var answer = checked(LocalSocket.JSON.readTree(door.ask(writes ? Map.of("open", "", "certificate", keys.shown(), "for", Integer.toString(minutes), "write", "") : Map.of("open", "", "certificate", keys.shown(), "for", Integer.toString(minutes)))), minutes);
                 keys.trusting(answer.certificate());
                 // What they had of it is ended here only now that the machine that lends has answered: it ended its own end when they asked anew.
                 if (held != null) { end(held); held = null; }
                 if (streams) place(socket.getParent());
-                way = Senses.isSense(Devices.sortOf(what)) ? pipes.get().receive(keys, answer.address(), answer.port(), socket) : streams ? pipes.get().borrow(keys, answer.address(), answer.port(), answer.once(), socket) : pipes.get().borrow(keys, answer.address(), answer.port(), answer.once());
+                way = Senses.isSense(Devices.sortOf(what)) || WorkCarrier.isWork(Devices.sortOf(what)) ? pipes.get().receive(keys, answer.address(), answer.port(), socket) : streams ? pipes.get().borrow(keys, answer.address(), answer.port(), answer.once(), socket) : pipes.get().borrow(keys, answer.address(), answer.port(), answer.once());
                 begun = true;
                 carrier.borrow(what, socket, answer.told(), Map.copyOf(allowed), account);
                 b = new Borrow(what, machineId, personId, answer.until(), keys, way, socket, account, streams ? answer.told().get(word) : null, carrier, door, LoanKeys.read(answer.certificate()), new java.util.concurrent.atomic.AtomicReference<>(clock.instant()),
@@ -271,7 +274,16 @@ final class Borrowed implements AutoCloseable {
      * @param personId whose it is; null for root, who may end anybody's here, and names the person where it is a camera or a microphone
      * @return whether that machine was told
      */
-    boolean stop(String personId, String machineId, String what) throws IOException {
+    boolean stop(String personId, String machineId, String what) throws IOException { return end(personId, machineId, what).told(); }
+
+    /** Whether the machine that lends has let go of what was given back to it, as it says: yes, not yet, or nobody knows, because it did not answer. */
+    enum Back { YES, NOT_YET, NOT_KNOWN }
+
+    /** @param told whether the machine that lends was told; @param unplug whether it says that storage can be pulled out there, because it has just looked */
+    record Stopped(boolean told, Back back, boolean unplug) {}
+
+    /** The same, with what the machine that lends said of it. */
+    Stopped end(String personId, String machineId, String what) throws IOException {
         var key = key(machineId, what, personId);
         var one = lock(key);
         Borrow held;
@@ -289,7 +301,13 @@ final class Borrowed implements AutoCloseable {
             one.unlock();
         }
         // Where it reads busy, that machine took it back already, and there is nothing to tell it.
-        return told(held.door()) || isBusy(machineId, what);
+        try {
+            var said = LocalSocket.JSON.readTree(held.door().ask(Map.of("close", "")));
+            boolean back = said.path("back").asBoolean(true);
+            return new Stopped(true, back ? Back.YES : Back.NOT_YET, back && said.path("unplug").asBoolean(false));
+        } catch (IOException | RuntimeException e) {
+            return new Stopped(isBusy(machineId, what), Back.NOT_KNOWN, false);
+        }
     }
 
     private boolean isBusy(String machineId, String what) {

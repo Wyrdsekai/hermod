@@ -68,7 +68,11 @@ no_more() { echo "hermod: $*"; timeout --foreground 20 head -c "$most" > /dev/nu
 
 # To whoever runs this machine, in its log, and not whose it was. Whoever sent it is told that much and no more: what
 # the player said of it names things of this machine.
-failed() { echo "hermod: what plays or shows here ended with an error" >&2; echo "hermod: it could not be played or shown there"; exit 1; }
+failed() { echo "hermod: what plays or shows here ended with an error" >&2; ended_early "hermod: it could not be played or shown there"; exit 1; }
+
+# Why a stream ends before all of it came. What is still on its way is let in and thrown away until whoever sends has read this
+# and stops, for twenty seconds at most: a connection that is closed on something unread breaks, and what was said in it is lost.
+ended_early() { echo "$1"; timeout --foreground 20 cat > /dev/null 2>&1 || true; }
 
 # What sends ends so also when whoever received it has gone, which is no fault. So this says no more than that.
 over() { echo "hermod: what sends from here has ended: nobody receives it any more, or it could not be used" >&2; exit 1; }
@@ -231,7 +235,7 @@ case "${1:-}:$#" in
       --ad=aac,mp3,opus,- --profile=low-latency - >/dev/null 2>&1 || ended=$?
     # 4, and anything above 128, is a signal: the loan was ended. 9 is a key of show-keys.conf.
     [ -z "$here" ] && [ "$ended" -ne 4 ] && [ "$ended" -le 128 ] || exit 0
-    [ "$ended" -ne 9 ] || { echo "hermod: somebody at that machine ended it"; exit 0; }
+    [ "$ended" -ne 9 ] || { ended_early "hermod: somebody at that machine ended it"; exit 0; }
     [ -z "$slept" ] || timeout -k 1 3 "$xset" dpms force "$slept" >/dev/null 2>&1 || true
     [ "$ended" -eq 0 ] || failed
     echo ok ;;

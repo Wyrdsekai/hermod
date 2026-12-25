@@ -16,6 +16,8 @@
 # What this writes down for itself, and what the unit of the doors runs at every start, lies in /etc/hermod-rooms, which
 # is root's alone. Not in /etc/hermod: that is the service's, which could put a file of its own there for root to run, a
 # link for root to write through, or words for root to believe when the rooms are taken away.
+# On a Mac sudo keeps the PATH of whoever typed it, and on it can be folders that are not root's.
+[ "$(/usr/bin/uname -s 2>/dev/null)" != Darwin ] || { PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; }
 set -eu
 export LC_ALL=C # lists are sorted and compared here, and both must go by the same order of letters
 umask 022       # what it writes down is believed later only if nobody else may change it

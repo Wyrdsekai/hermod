@@ -7,7 +7,7 @@ import java.time.Duration;
 
 /**
  * The helper that does as root what lending and borrowing a device needs, {@code devices.sh}: one line in, one line
- * back. The service has no right to take a USB device from its machine, to attach one, or to load a part of the kernel,
+ * back; on a Mac {@code devices-mac.pl}. The service has no right to take a USB device from its machine, to attach one, or to load a part of the kernel,
  * and gets none. The system starts the helper as root for each request, behind a socket that only the service's group
  * reaches, on a machine where whoever runs it said that it lends or borrows devices. It is handed names and numbers,
  * and looks at each.
@@ -15,7 +15,7 @@ import java.time.Duration;
 interface DevicesHelper {
 
     /** Where it listens, when it was put there. */
-    Path SOCKET = Path.of("/run/hermod-devices.sock");
+    Path SOCKET = OnAMac.here() ? OnAMac.HELPER : Path.of("/run/hermod-devices.sock");
     /**
      * For so long it is waited for: longer than the helper takes at most (twenty seconds at work, the wait for the
      * request before it included, and a few to let go of what it began), and within the thirty seconds in which a

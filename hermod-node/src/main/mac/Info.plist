@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>org.wyrdsekai.hermod.helper</string>
+  <key>CFBundleName</key><string>Hermod</string>
+  <key>CFBundleDisplayName</key><string>Hermod</string>
+  <key>CFBundleExecutable</key><string>Hermod</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <!-- The helper's own number, and not Hermod's: another number is another helper, which has to be allowed again. -->
+  <key>CFBundleShortVersionString</key><string>1</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSCameraUseContinuityCameraDeviceType</key><true/>
+  <key>NSCameraUsageDescription</key><string>You can lend this camera to somebody of your household, for a time that you say. Only you can give it, and a notice is on this screen while it is on.</string>
+  <key>NSMicrophoneUsageDescription</key><string>You can lend this microphone to somebody of your household, for a time that you say. Only you can give it, and a notice is on this screen while it is on.</string>
+</dict></plist>

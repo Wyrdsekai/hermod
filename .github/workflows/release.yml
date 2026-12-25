@@ -1,0 +1,36 @@
+name: Release
+
+# When a release is published on GitHub, the native program of its commit is
+# put beside it, with its sum. It is not built here: the check on the push has
+# built and tried it already (ci.yml, the part "native"), and kept the file.
+# So this takes seconds. If that check is not over, it waits for as long as its
+# two minutes allow, and then says what to type when it is.
+on:
+  release:
+    types: [published]
+  # By hand, if it could not: with the tag of a release that is there.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of the release, such as v0.4.0"
+        required: true
+
+permissions:
+  contents: write   # to put a file beside the release
+  actions: read     # to read what the check kept
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  native:
+    name: the native program is put beside the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Take it from the check, and attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: ./scripts/attach-native.sh "$TAG"

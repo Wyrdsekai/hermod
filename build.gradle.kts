@@ -4,7 +4,7 @@
 // The root carries the version too: without it the bundle filename came out
 // as "hermod-unspecified.zip", since `version` at the root is not the one
 // set on each subproject.
-version = "0.3.0"
+version = "0.4.0"
 
 // The library for phones is Kotlin for more than one kind of machine, and brings its own way of building: the plugin
 // for that and the one for Java libraries do not go together.
@@ -12,7 +12,7 @@ val written = subprojects.filter { it.name != "hermod-phone" }
 
 subprojects {
     group = "org.wyrdsekai"
-    version = "0.3.0"
+    version = "0.4.0"
 
     repositories { mavenCentral() }
 }

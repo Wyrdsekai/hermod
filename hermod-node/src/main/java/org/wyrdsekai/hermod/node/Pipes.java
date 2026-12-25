@@ -3,9 +3,11 @@ package org.wyrdsekai.hermod.node;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * The two ends of the protected way of a loan. Each is socat, a program of the machine's own package archive, started
@@ -25,10 +27,10 @@ final class Pipes {
 
     /**
      * In a session of its own (util-linux's setsid), so that its process group is its own: what it starts for each
-     * connection is in it too, and is stopped with it.
+     * connection is in it too, and is stopped with it. On a Mac perl does that.
      */
     static final Runs REAL = (command, log) -> {
-        var all = new ArrayList<String>(List.of("setsid"));
+        var all = new ArrayList<String>(OnAMac.here() ? OnAMac.inItsOwnGroup().toList() : List.of("setsid"));
         all.addAll(command);
         return new ProcessBuilder(all).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
     };
@@ -44,12 +46,24 @@ final class Pipes {
      */
     static final int AFTER_THE_LAST = 600;
 
-    private final Path socat;
+    private final Supplier<Path> where;
     private final Runs runs;
 
-    Pipes(Path socat, Runs runs) {
-        this.socat = socat;
+    Pipes(Path socat, Runs runs) { this(() -> socat, runs); }
+
+    /** @param where the socat of this machine now; nothing, where there is none that may be run */
+    private Pipes(Supplier<Path> where, Runs runs) {
+        this.where = where;
         this.runs = runs;
+    }
+
+    /** With this machine's own socat. That of a Mac is Homebrew's, and is there once somebody set it up to lend or to borrow. */
+    static Pipes here() { return new Pipes(() -> OnAMac.here() ? OnAMac.program("socat") : Path.of("/usr/bin/socat"), REAL); }
+
+    private Path socat() throws IOException {
+        var socat = where.get();
+        if (socat == null) throw new IOException("what makes the protected way of a loan, socat, is not here, or this Mac was not set up to lend or borrow devices");
+        return socat;
     }
 
     /**
@@ -61,8 +75,51 @@ final class Pipes {
      * @param at      where the tool that carries the device answers on this machine alone: a port, or a socket
      */
     Process lend(LoanKeys keys, String address, int port, Devices.Carrier.Lent at) throws IOException {
-        if (at.takes() != null) return runs.start(patient(lending(socat, keys, address, port, at.socket())), keys.dir().resolve("log"));
-        return runs.start(at.socket() != null ? lending(socat, keys, address, port, at.socket()) : lending(socat, keys, address, port, at.port()), keys.dir().resolve("log"));
+        var words = at.takes() != null ? patient(lending(socat(), keys, address, port, at.socket())) : at.socket() != null ? lending(socat(), keys, address, port, at.socket()) : lending(socat(), keys, address, port, at.port());
+        var way = runs.start(words, keys.dir().resolve("log"));
+        if (runs != REAL) return way;
+        try {
+            listens(way, address, port);
+            return way;
+        } catch (IOException | RuntimeException e) {
+            stop(way);
+            throw e;
+        }
+    }
+
+    /** For so long the lending end is waited for. */
+    static final Duration BEGINS_WITHIN = Duration.ofSeconds(5);
+
+    /**
+     * Wait until the lending end takes connections: whoever borrows is answered only then. They connect within some hundredths of a
+     * second, and socat takes longer than that to begin on a slow machine, or on one where this service has little of the
+     * processor: measured on a Mac, eight hundredths. Whoever came before it found nobody, and took the loan for ended.
+     *
+     * <p>It is tried by connecting, as the other machine will, and going again: without the key of the loan nothing gets further than
+     * that. Where this machine cannot tell, because something keeps it from its own address, the end that runs counts as begun.</p>
+     */
+    private static void listens(Process way, String address, int port) throws IOException {
+        long until = System.nanoTime() + BEGINS_WITHIN.toNanos();
+        while (true) {
+            boolean refused = false;
+            try (var s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress(address, port), 500);
+                if (way.isAlive()) return; // and not another that has that port
+            } catch (java.net.ConnectException notYet) {
+                refused = true;
+            } catch (IOException cannotTell) { /* no way from here to there; or it did not answer */ }
+            if (!way.isAlive()) throw new IOException("this machine's end of the protected way ended as soon as it began: something else may have its port");
+            if (System.nanoTime() >= until) {
+                if (refused) throw new IOException("this machine's end of the protected way did not begin");
+                return;
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted");
+            }
+        }
     }
 
     /**
@@ -74,7 +131,7 @@ final class Pipes {
      * @param once    one connection, and the way ends with it, for what needs no more than one
      */
     Process borrow(LoanKeys keys, String address, int port, boolean once) throws IOException {
-        return runs.start(borrowing(socat, keys, address, port, once), keys.dir().resolve("log"));
+        return runs.start(borrowing(socat(), keys, address, port, once), keys.dir().resolve("log"));
     }
 
     /**
@@ -83,15 +140,15 @@ final class Pipes {
      * @param socket where it waits
      */
     Process borrow(LoanKeys keys, String address, int port, boolean once, Path socket) throws IOException {
-        return runs.start(patient(borrowing(socat, keys, address, port, once, socket)), keys.dir().resolve("log"));
+        return runs.start(patient(borrowing(socat(), keys, address, port, once, socket)), keys.dir().resolve("log"));
     }
 
     /**
-     * The same, for a camera or a microphone, which gives a stream. It is not patient: once whoever receives has gone,
-     * nothing goes on that would keep the camera or the microphone at work.
+     * The same, for a camera or a microphone, which gives a stream, and for storage and a scanner, which answer. It is not
+     * patient: once whoever receives has gone, nothing goes on that would keep the device at work.
      */
     Process receive(LoanKeys keys, String address, int port, Path socket) throws IOException {
-        return runs.start(borrowing(socat, keys, address, port, false, socket), keys.dir().resolve("log"));
+        return runs.start(borrowing(socat(), keys, address, port, false, socket), keys.dir().resolve("log"));
     }
 
     /**
@@ -102,7 +159,7 @@ final class Pipes {
      * @param atOnce as many at once
      * @param does   the command, each of whose words is made of letters, digits, and {@code / . _ -}: socat takes it apart at spaces
      */
-    Process listen(Path socket, int atOnce, List<String> does, Path log) throws IOException { return runs.start(listening(socat, socket, atOnce, does), log); }
+    Process listen(Path socket, int atOnce, List<String> does, Path log) throws IOException { return runs.start(listening(socat(), socket, atOnce, does), log); }
 
     static List<String> listening(Path socat, Path socket, int atOnce, List<String> does) {
         for (var word : does) if (!word.matches("[A-Za-z0-9/._-]+")) throw new IllegalArgumentException("that cannot be a word of a command here");
@@ -116,7 +173,12 @@ final class Pipes {
     }
 
     /** Whether what makes a way is on this machine; where a test puts something else in its place, it is. */
-    boolean areThere() { return runs != REAL || Files.isExecutable(socat) && Files.isExecutable(LoanKeys.openssl); }
+    boolean areThere() {
+        if (runs != REAL) return true;
+        var socat = where.get();
+        var openssl = LoanKeys.tool();
+        return socat != null && openssl != null && Files.isExecutable(socat) && Files.isExecutable(openssl);
+    }
 
     /** Where the borrowing end of a loan waits: in the loan's own directory, for the service alone. */
     static Path socket(LoanKeys keys) { return keys.dir().resolve(WAY); }

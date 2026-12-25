@@ -13,17 +13,20 @@ import java.util.concurrent.TimeUnit;
  * Lets one account of this machine at the socket of a loan that it borrowed, and no other. The service has no right to
  * give a file to somebody else, and a group would let in more than one; so the account is written beside the file's own
  * rights, as a rule for that account alone ({@code setfacl}, of the package {@code acl}). It may pass through the loan's
- * folder, not look into it, and it may use the socket.
+ * folder, not look into it, and it may use the socket. On a Mac chmod writes the same rule ({@link OnAMac#lets}).
  *
  * @param setfacl the program that does it
  * @param runs    starts it, and waits for it. A test puts something else in its place
+ * @param mac     whether it is spoken to as the chmod of a Mac, and not as setfacl
  */
-record LetIn(Path setfacl, Runs runs) {
+record LetIn(Path setfacl, Runs runs, boolean mac) {
+
+    LetIn(Path setfacl, Runs runs) { this(setfacl, runs, false); }
 
     /** Whether a command ended well. */
     interface Runs { boolean run(List<String> command) throws IOException; }
 
-    static final LetIn HERE = new LetIn(Path.of(System.getenv().getOrDefault("HERMOD_SETFACL", "/usr/bin/setfacl")), command -> {
+    static final LetIn HERE = new LetIn(OnAMac.here() ? OnAMac.CHMOD : Path.of(System.getenv().getOrDefault("HERMOD_SETFACL", "/usr/bin/setfacl")), command -> {
         var p = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         try {
             if (p.waitFor(5, TimeUnit.SECONDS)) return p.exitValue() == 0;
@@ -34,7 +37,7 @@ record LetIn(Path setfacl, Runs runs) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted");
         }
-    });
+    }, OnAMac.here());
 
     /** For so long the socket is waited for. */
     static final Duration PATIENCE = Duration.ofSeconds(2);
@@ -44,7 +47,9 @@ record LetIn(Path setfacl, Runs runs) {
 
     /** Refuses where nobody could be let in: this is no account's name, or what lets it in is not here. */
     void ready(String account) {
-        if (!System.getProperty("os.name", "").startsWith("Linux")) throw new IllegalArgumentException("in this version people at a Linux machine borrow devices, and this one is not");
+        if (!System.getProperty("os.name", "").startsWith("Linux") && !OnAMac.here()) throw new IllegalArgumentException("in this version people at a Linux machine or a Mac borrow devices, and this one is neither");
+        var no = mac ? OnAMac.untrusted() : null;
+        if (no != null) throw new IllegalArgumentException(no);
         if (!isAccount(account)) throw new IllegalArgumentException("the account that asks has a name with which it cannot be let at what it borrows: letters, digits, dots, _ and - can be used, 32 at most, and no dot at the end");
         if (!Files.isExecutable(setfacl)) throw new IllegalArgumentException("a printer, speakers, a screen, a camera or a microphone cannot be borrowed at this machine yet: what lets you alone at them, setfacl, is not here. On Debian and Ubuntu: sudo apt install acl");
     }
@@ -57,8 +62,8 @@ record LetIn(Path setfacl, Runs runs) {
     void to(Path socket, String account) throws IOException {
         ready(account);
         if (!listens(socket, null)) throw new IOException("the protected way did not begin at this machine");
-        if (!runs.run(List.of(setfacl.toString(), "-m", "u:" + account + ":x", socket.getParent().toString()))
-            || !runs.run(List.of(setfacl.toString(), "-m", "u:" + account + ":rw", socket.toString()))) throw new IOException("you could not be let at what you borrow on this machine");
+        if (!runs.run(mac ? OnAMac.lets(setfacl, account, true, socket.getParent()) : List.of(setfacl.toString(), "-m", "u:" + account + ":x", socket.getParent().toString()))
+            || !runs.run(mac ? OnAMac.lets(setfacl, account, false, socket) : List.of(setfacl.toString(), "-m", "u:" + account + ":rw", socket.toString()))) throw new IOException("you could not be let at what you borrow on this machine");
     }
 
     /**

@@ -6,14 +6,15 @@ install and use Hermod. If you are a person, start with [README.md](README.md).
 ## What Hermod is
 
 Hermod lets the computers of one household share what they have: a graphics card, an AI model that runs on it, disk
-space. The people of the household decide who may use what. There is no cloud service and no central computer that
-decides for the others.
+space, a printer, a screen, the files on a USB stick, a camera. The people of the household decide who may use what.
+There is no cloud service and no central computer that decides for the others.
 
 How it works, in five sentences:
 
 1. A household is called a **house**. Its computers are **machines**, and it has **people** and **programs**.
 2. One signed list says who belongs and who may do what. Every machine keeps a copy and checks every entry.
-3. Each machine tells the others what it lends (a graphics card, a model, disk space) and whether that is free.
+3. Each machine tells the others what it lends (a graphics card, a model, disk space, a device) and whether that is
+   free.
 4. A request is signed by the person who asks and by the machine it comes from. The machine that would do the work
    checks it and may say no.
 5. The machines talk through a message program, NATS, which one of them runs.
@@ -31,7 +32,7 @@ machine serves.
 | `hermod-nats/` | Carries the messages between machines over NATS; `HermodService` ties a machine together. |
 | `hermod-node/` | The `hermod` program that people install, and the page for phones. Scripts that are put on a machine are in `hermod-node/src/main/dist/`. |
 | `hermod-phone/` | A Kotlin library for phone apps, with an Android app (`android/`) and an iPhone app (`ios/`). |
-| `scripts/` | Scripts that fetch the other programs Hermod uses (NATS, restic, Syncthing), each with a checksum. |
+| `scripts/` | Scripts that fetch the other programs Hermod uses (NATS, restic, Syncthing) and the Java it runs on, each with a checksum; and those that build, fetch and try the native program. |
 
 | Document | Read it for |
 |---|---|
@@ -46,11 +47,14 @@ machine serves.
 
 ## Build and test
 
-Java 21 or later. Gradle is included (`./gradlew`).
+A JDK, 21 or later. Gradle is included (`./gradlew`). The computers that Hermod is installed on need no Java: Hermod
+brings one along, cut down to the modules listed in `hermod-node/src/main/dist/java-modules.txt`.
 
 ```bash
-./gradlew build          # compiles, runs all tests, and checks that hermod-core has no dependencies (about 23 minutes; the CI runs the same tests in ten parts at once)
+./gradlew build          # compiles, runs all tests, and checks that hermod-core has no dependencies (about half an hour; the CI runs the same tests in fourteen parts at once)
 ./gradlew test           # the tests only
+./gradlew :hermod-node:checkJavaModules   # part of build: that list is exactly what the program uses of Java
+./gradlew :hermod-node:checkNativeList    # part of build: the lists for the native program are what the program has
 ./gradlew installDist    # builds the program into hermod-node/build/install/hermod-node/
 ```
 
@@ -63,9 +67,31 @@ environment:
 | `HERMOD_TEST_NATS_SERVER=<path of a nats-server>` | tests that start their own |
 | `HERMOD_TEST_RESTIC=<path of a restic>` | tests that make real backup copies |
 | `HERMOD_TEST_SYNCTHING=<path of a syncthing>` | tests that carry real folders |
+| `HERMOD_TEST_JAVA=<path of a java-linux-amd64.tar.gz>` | a test that runs Hermod on the Java that it brings along |
+| `HERMOD_TEST_SOCAT=<path of a socat>` | tests that open the connection of a loan, for a device that is lent |
+| `HERMOD_TEST_SCANIMAGE=<path of a scanimage>` | a test that scans with the pretend scanner of SANE |
+| `HERMOD_TEST_STORAGE=yes` | tests that open a real file system as a lent stick has one. **They become root on this computer** |
+| `HERMOD_TEST_SCSI=yes` | a test that exchanges two pretend cards. **It loads and removes a module of the kernel (`scsi_debug`), as root** |
 
-`./scripts/fetch-nats-server.sh`, `fetch-restic.sh` and `fetch-syncthing.sh` put those programs into
+`./scripts/fetch-nats-server.sh`, `fetch-restic.sh`, `fetch-syncthing.sh` and `fetch-java.sh` put those programs into
 `~/.cache/hermod/`.
+
+**Hermod's helper for Macs** is a small program through which a Mac lends its camera and its microphone, and sends its
+own screen and sound. Its source is `hermod-node/src/main/mac/`, and only a Mac can build it:
+`./scripts/build-mac-helper.sh <a Mac, by its name for ssh>` has it built there and puts it into `~/.cache/hermod/`
+here. The tests do not build or run it; they only check its source. `./scripts/build-mac-helper.sh --trial <a Mac>` runs
+it on that Mac with a made-up picture and sound, and says which of its rules held.
+
+A built folder with that Java unpacked in it runs where it lies, also on a computer that has none. `installDist` empties
+the folder, so unpack it afterwards:
+
+```bash
+tar -xzf ~/.cache/hermod/java-linux-amd64.tar.gz -C hermod-node/build/install/hermod-node
+```
+
+Hermod also comes as one native program without a Java, for Linux on x86-64: `./scripts/build-native.sh` makes it (a few
+minutes), `./scripts/try-native.sh` tries it. The tests above run on Java and prove nothing about it. When you add a
+record, an enum or a resource, `./gradlew :hermod-node:writeNativeList` writes the list that it needs anew.
 
 ## Helping somebody install and use it
 
@@ -73,6 +99,7 @@ Follow [INSTALL.md](INSTALL.md) and [USAGE.md](USAGE.md); do not make up command
 
 ```bash
 ./scripts/fetch-nats-server.sh amd64
+./scripts/fetch-java.sh linux-amd64                               # once for each kind of computer: also linux-arm64, darwin-arm64, darwin-amd64, windows-amd64
 ./gradlew installDist
 hermod-node/build/install/hermod-node/bin/hermod install --here   # this computer
 hermod house create                                               # asks for a name, a passphrase and a PIN; shows 24 words once
@@ -80,6 +107,9 @@ hermod install north --carry 10.0.0.2                             # another comp
 hermod install tv --share 0                                       # another computer, which lends its graphics card
 hermod status
 ```
+
+`--native` with an install puts the native program there. Add it only if the person asks for it
+([INSTALL.md](INSTALL.md#hermod-without-a-java)).
 
 Things to know before you run anything for a person:
 

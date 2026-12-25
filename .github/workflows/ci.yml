@@ -12,30 +12,41 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request ends the run of the older one.
+# In a pull request a newer push ends the run of the older one. On main none
+# ends another, and none waits for another: a release takes its native program
+# from the run of its own commit, and that must not be lost to a later push.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 # Every test runs on every push, and the whole run is meant to be over in ten
 # minutes. Nearly all of the time is the tests of hermod-node: twenty minutes
 # one after the other, against under one minute for everything else. So they
-# run in ten parts, each on a machine of its own, and everything else runs
+# run in fourteen parts, each on a machine of its own, and everything else runs
 # beside them. Every test class is in exactly one part
 # (./gradlew :hermod-node:testParts shows them; hermod-node/build.gradle.kts
-# says how they are dealt out).
+# says how they are dealt out). Beside them too, and not after them, the native
+# program is built and tried; a release takes it from here (release.yml).
+#
+# The ten minutes are for everything that GitHub does for a release: eight for
+# each part here, which all run at once, and two for release.yml. They are held:
+# a part that runs over is stopped, and fails. A part that has grown towards
+# that is made two, or quicker, and is not given more. A test holds the sum.
+#
+# What others wrote is named by its commit, and not by a tag that can be moved;
+# the tag is behind it, for whoever takes a newer one.
 jobs:
   build:
     name: build, and all tests but hermod-node's (Java ${{ matrix.java-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         java-version: ["21", "25"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
@@ -49,19 +60,55 @@ jobs:
         run: ./gradlew :hermod-core:checkNoDependencies
 
   node:
-    name: hermod-node's tests, part ${{ matrix.shard }} of 10
+    name: hermod-node's tests, part ${{ matrix.shard }} of 14
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "21"
           cache: gradle
       - name: Test
-        run: ./gradlew :hermod-node:test -Pshards=10 -Pshard=${{ matrix.shard }}
+        run: ./gradlew :hermod-node:test -Pshards=14 -Pshard=${{ matrix.shard }}
+
+  # The program without a Java, for Linux on x86-64. On the oldest system that
+  # there is here; the script itself refuses a program that needs a newer C
+  # library than an install says is enough. The unit tests run on Java, so this
+  # is also what tries it.
+  native:
+    name: the native program, built and tried
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: What it is built with
+        run: dpkg -s gcc zlib1g-dev >/dev/null 2>&1 || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gcc zlib1g-dev; }
+      - name: Build it
+        run: ./scripts/build-native.sh
+      - name: Try it
+        run: ./scripts/try-native.sh
+      - name: Its sum
+        run: |
+          mkdir native-program
+          mv ~/.cache/hermod/hermod-*-linux-amd64.tar.gz native-program/
+          cd native-program
+          for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done
+          cat ./*.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-program
+          path: native-program/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90

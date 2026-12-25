@@ -114,7 +114,7 @@
 		B861C6772D1A687393DA221D = {isa = XCBuildConfiguration; buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Hermod/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hermod;
@@ -134,7 +134,7 @@
 		910EC95B1001981B458ADC0D = {isa = XCBuildConfiguration; buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = org.wyrdsekai.hermod.phone.app.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -144,7 +144,7 @@
 		1C175555F1A2B79AAEB36348 = {isa = XCBuildConfiguration; buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Hermod/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hermod;
@@ -164,7 +164,7 @@
 		EFC91D923F26CD08577E9398 = {isa = XCBuildConfiguration; buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.4.0;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = org.wyrdsekai.hermod.phone.app.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";

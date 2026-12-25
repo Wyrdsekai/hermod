@@ -24,7 +24,8 @@ class WhatIsInSomebodysHomeIsTakenAwayAsThemTest {
     private RootScriptRig linux(String name) throws Exception {
         RootScriptRig.assumeItCanRun();
         var rig = new RootScriptRig(dir.resolve(name), "uninstall.sh");
-        rig.standIns("systemctl", "userdel", "groupdel");
+        rig.standIns("systemctl");
+        rig.accountsGo();
         Files.writeString(rig.at("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\nlee:x:1001:1001::" + rig.at("home/lee") + ":/bin/sh\nkim:x:1002:1002::" + rig.at("home/kim") + ":/bin/sh\n");
         return rig;
     }
@@ -86,7 +87,8 @@ class WhatIsInSomebodysHomeIsTakenAwayAsThemTest {
     private RootScriptRig mac(String name) throws Exception {
         RootScriptRig.assumeItCanRun();
         var rig = new RootScriptRig(dir.resolve(name), "uninstall-mac.sh");
-        rig.standIns("launchctl", "dscl");
+        rig.standIns("launchctl");
+        rig.stand("dscl", "[ \"$2\" != -read ]\n"); // no such account
         // Whose a home is, as a Mac's stat says it, from what the test wrote down for it.
         rig.stand("stat", "if [ \"$1\" = -f ] && [ \"$2\" = %u ]; then cat \"$DIR/uid-of-${3##*/}\" 2>/dev/null || echo 0; else exec " + Path.of("/usr/bin/stat") + " \"$@\"; fi\n");
         rig.stand("sudo", """
@@ -111,7 +113,7 @@ class WhatIsInSomebodysHomeIsTakenAwayAsThemTest {
         var said = rig.root();
         assertThat(said.code()).as(said.out()).isZero();
         assertThat(rig.at("srv/settings/keep.json")).hasContent("the settings of something else");
-        assertThat(rig.ran()).anyMatch(l -> l.startsWith("sudo -u #501 sh -c ") && l.endsWith(" sh " + rig.at("Users/lee") + " org.wyrdsekai.hermod"))
+        assertThat(rig.ran()).anyMatch(l -> l.startsWith("sudo -u #501 /bin/sh -c ") && l.endsWith(" sh " + rig.at("Users/lee") + " org.wyrdsekai.hermod"))
             .noneMatch(l -> l.contains(rig.at("Users/Shared").toString()) && l.startsWith("sudo"));
 
         var again = mac("mac-again");

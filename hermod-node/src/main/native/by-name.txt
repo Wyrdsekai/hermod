@@ -1,0 +1,27 @@
+# Every place where a class of Hermod's calls something of Java that finds what it is asked for by its name, while the
+# program runs. On Java that is found always; a native program has it only if a list beside this one has it. The build
+# reads the places out of the program and fails if this has one too few or one too many
+# (./gradlew :hermod-node:checkNativeList). Before you add a line, see that a list has what is found there.
+
+# Files of Hermod's own, which are all in ours.json.
+org.wyrdsekai.hermod.node.Framed java.lang.Class.getResourceAsStream
+org.wyrdsekai.hermod.node.OwnerSecret java.lang.Class.getResourceAsStream
+org.wyrdsekai.hermod.node.PageServer java.lang.Class.getResourceAsStream
+
+# What reads and writes JSON, as it comes: it looks at records, enums and what reads as a property, which are all in
+# ours.json. One that is told to look at more than that needs more than that there.
+org.wyrdsekai.hermod.nats.Json com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.FileLedger com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.Home com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.KeyFile com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.LlamaSwap com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.LocalSocket com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.LockedSecret com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.MachineDirectory com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.Mcp com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.OpenAiChatExecutor com.fasterxml.jackson.databind.ObjectMapper.<init>
+org.wyrdsekai.hermod.node.Pins com.fasterxml.jackson.databind.ObjectMapper.<init>
+
+# The settings of Syncthing, in XML. What Java takes for it is in theirs.json.
+org.wyrdsekai.hermod.node.Syncthing javax.xml.parsers.DocumentBuilderFactory.newInstance
+org.wyrdsekai.hermod.node.Syncthing javax.xml.transform.TransformerFactory.newInstance

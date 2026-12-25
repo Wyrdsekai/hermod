@@ -39,11 +39,15 @@ final class LlamaSwap {
     private static final Duration SOON = Duration.ofSeconds(5);
 
     private final String url;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).version(HttpClient.Version.HTTP_1_1).build();
+    private final HttpClient http;
 
-    LlamaSwap(String url) {
+    LlamaSwap(String url) { this(url, Authorities.context()); }
+
+    /** @param believes whose certificates count, at an {@code https} address */
+    LlamaSwap(String url, javax.net.ssl.SSLContext believes) {
         if (!url.matches("https?://[A-Za-z0-9.\\[\\]:-]+/?")) throw new IllegalArgumentException("a model server is written like http://127.0.0.1:8211");
         this.url = url.replaceAll("/$", "");
+        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).version(HttpClient.Version.HTTP_1_1).sslContext(believes).build();
     }
 
     /** The models it can load. */
@@ -113,7 +117,7 @@ final class LlamaSwap {
             return new Answer(null, "the model took too long", true);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof CancellationException) return new Answer(null, "cancelled", true);
-            return new Answer(null, "the model server failed: " + e.getCause().getClass().getSimpleName(), !(e.getCause() instanceof java.net.ConnectException));
+            return failed(e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new Answer(null, "interrupted", true);
@@ -166,7 +170,7 @@ final class LlamaSwap {
             return new Answer(null, "the model took too long", true);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof CancellationException) return new Answer(null, "cancelled", true);
-            return new Answer(null, "the model server failed: " + e.getCause().getClass().getSimpleName(), !(e.getCause() instanceof java.net.ConnectException));
+            return failed(e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new Answer(null, "interrupted", true);
@@ -230,6 +234,11 @@ final class LlamaSwap {
         }
     }
 
+    private static Answer failed(Throwable why) {
+        if (why instanceof IOException e && Authorities.said(e) instanceof Authorities.NotBelieved n) return new Answer(null, n.getMessage(), false);
+        return new Answer(null, "the model server failed: " + why.getClass().getSimpleName(), !(why instanceof java.net.ConnectException));
+    }
+
     private JsonNode get(String address) throws IOException {
         var r = send(HttpRequest.newBuilder(URI.create(address)).timeout(SOON).build());
         if (r.statusCode() != 200) throw new IOException("the model server answered " + r.statusCode());
@@ -238,6 +247,7 @@ final class LlamaSwap {
 
     private HttpResponse<byte[]> send(HttpRequest q) throws IOException {
         try { return http.send(q, HttpResponse.BodyHandlers.ofByteArray()); }
+        catch (IOException e) { throw Authorities.said(e); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException("interrupted"); }
     }
 

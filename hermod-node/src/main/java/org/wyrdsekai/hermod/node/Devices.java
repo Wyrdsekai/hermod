@@ -47,7 +47,7 @@ final class Devices implements AutoCloseable {
     static final Duration LOOKS_EVERY = Duration.ofSeconds(5);
     /** What a machine is asked about a device of its own. */
     static final String TASK = "hermod.device";
-    static final List<String> SORTS = List.of("usb", "printer", "speakers", "screen", "camera", "microphone");
+    static final List<String> SORTS = List.of("usb", "printer", "speakers", "screen", "camera", "microphone", "storage", "scanner");
     /** The words after a machine that already say something in a grant: {@code tank/rooms} is not a device called rooms. */
     static final List<String> RESERVED = List.of("models", "cards", "storage", "rooms", "hand", "upkeep", "services");
     /** For how long a device is lent when nobody says, and at least and at most, in minutes. */
@@ -58,6 +58,8 @@ final class Devices implements AutoCloseable {
     static final int MOST_TOLD = 8, LONGEST_TOLD = 64;
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]{1,30}");
     private static final Pattern WHAT = Pattern.compile("(" + String.join("|", SORTS) + "):(" + NAME.pattern() + ")");
+    static final String NOT_WRITTEN_TO = "only storage can be lent to be written to";
+    static final String FOR_READING = "it was given to you for reading only: whoever gives it can say that it may be written to, with --write";
     private static final String CANNOT_TELL = "who may have a device could not be told, so what was lent of it was taken back";
 
     /**
@@ -99,6 +101,13 @@ final class Devices implements AutoCloseable {
 
         /** Makes the device answer on this machine alone, for one loan. */
         Lent lend(Home.SharedDevice device) throws IOException;
+        /** The same for a loan that may write to it; only what can be written to knows such a loan. */
+        default Lent lend(Home.SharedDevice device, boolean writes) throws IOException {
+            if (writes) throw new IllegalArgumentException(NOT_WRITTEN_TO);
+            return lend(device);
+        }
+        /** @param minutes how long the loan lasts at most, for a carrier that can end it by itself should this service not be there */
+        default Lent lend(Home.SharedDevice device, boolean writes, int minutes) throws IOException { return lend(device, writes); }
         void takeBack(Home.SharedDevice device);
         /**
          * At the borrowing machine: what came through the protected way is at this socket, which only the service and
@@ -128,6 +137,8 @@ final class Devices implements AutoCloseable {
          * bound to what lends it when the service stops. Asked once for each device that it lends, while it is not lent.
          */
         default void leftOver(Home.SharedDevice device) {}
+        /** Whether whoever is at this machine has just ended a loan of it by themselves, so that it is lent to nobody for a while. */
+        default boolean rests(Home.SharedDevice device) { return false; }
         /** Whether what was made ready for a loan is there still; asked at each look, and answered at once. */
         default boolean isThere(Lent lent) { return true; }
     }
@@ -136,6 +147,8 @@ final class Devices implements AutoCloseable {
     interface Rights {
         /** Whether somebody may have this device now, by the door's rule: a grant that names it, or the right to manage it, in its hours. */
         boolean may(String personId, String what);
+        /** Whether they may write to it now: a grant that says so, and not only that they may use it. Nobody, where nobody says. */
+        default boolean mayWrite(String personId, String what) { return false; }
         /** Whether somebody at this machine said that all of it is theirs, and that still holds. */
         boolean mine();
         /** The same for its cameras and microphones, which what was said at the machine itself keeps longer. */
@@ -144,8 +157,8 @@ final class Devices implements AutoCloseable {
         default java.time.LocalDate today(Instant now) { return java.time.LocalDate.ofInstant(now, java.time.ZoneOffset.UTC); }
     }
 
-    /** One loan, as this machine sees it: whose, to which machine, until when, what carries it, and until when its time is counted already, and when the machine that has it was last heard to ask how it is. */
-    private record Loan(String what, String personId, String machineId, Home.SharedDevice device, Carrier carrier, Carrier.Lent lent, Instant until, LoanKeys keys, Process way, AtomicReference<Instant> counted, AtomicReference<Instant> heard) {}
+    /** One loan, as this machine sees it: whose, to which machine, until when, whether it may write, what carries it, and until when its time is counted already, and when the machine that has it was last heard to ask how it is. */
+    private record Loan(String what, String personId, String machineId, Home.SharedDevice device, Carrier carrier, Carrier.Lent lent, boolean writes, Instant began, Instant until, LoanKeys keys, Process way, AtomicReference<Instant> counted, AtomicReference<Instant> heard) {}
 
     /**
      * For so long a camera or a microphone goes on being lent to a machine that does not ask how it is. It asks every
@@ -184,6 +197,15 @@ final class Devices implements AutoCloseable {
     private final Map<String, Home.SharedDevice> unreturned = new ConcurrentHashMap<>();
     /** The loans that are just ending: out of {@link #loans}, and what they had of a device still being taken back. Each counts as lent. */
     private final Map<String, Loan> ending = new ConcurrentHashMap<>();
+    /** Who had each device last: they, and nobody else, are told when they give it back whether this machine has let go of it. */
+    private final Map<String, String> had = new ConcurrentHashMap<>();
+    /** One at a time asks for what was not taken back, and tells the helper whose the storage is; no loan waits for that. */
+    private final ReentrantLock tidying = new ReentrantLock();
+    /** Of the storage, whether whoever is at this machine has it for themselves, as the helper was told last; and when it was asked last. */
+    private final Map<String, Boolean> theirs = new ConcurrentHashMap<>();
+    private final Map<String, Instant> askedWhose = new ConcurrentHashMap<>();
+    /** How often it is asked whether somebody at this machine has it open still, after they gave the machine back to the house. */
+    static final Duration ASKS_WHETHER_OPEN = Duration.ofSeconds(15);
     /** The devices whose carrier was asked what is left of a loan before this one began; once for each. */
     private final java.util.Set<String> tidied = ConcurrentHashMap.newKeySet();
     /** For how long whoever had devices of each sort, by the day. */
@@ -224,7 +246,11 @@ final class Devices implements AutoCloseable {
     }
 
     /** What it lends from now on. A loan of a device that is not among them any more ends at the next look. */
-    void settings(List<Home.SharedDevice> now) { settings = List.copyOf(now); }
+    void settings(List<Home.SharedDevice> now) {
+        settings = List.copyOf(now);
+        theirs.clear(); // what was set up anew may be hidden or shown otherwise than the helper was told last
+        askedWhose.clear();
+    }
 
     List<Home.SharedDevice> settings() { return settings; }
 
@@ -279,11 +305,11 @@ final class Devices implements AutoCloseable {
 
     static String nameOf(String what) { return what.substring(what.indexOf(':') + 1); }
 
-    /** What a device of a sort is, in a sentence: "a usb device", "a printer", "speakers". */
+    /** What a device of a sort is, in a sentence: "a usb device", "a printer", "speakers", "storage". */
     static String kind(String sort) {
         return switch (sort) {
             case "usb" -> "a usb device";
-            case "speakers" -> "speakers";
+            case "speakers", "storage" -> sort;
             default -> "a " + sort;
         };
     }
@@ -315,6 +341,9 @@ final class Devices implements AutoCloseable {
         name(d.name());
         sort(d.sort());
         if (Senses.isSense(d.sort())) Senses.check(d, others);
+        else if (WorkCarrier.isWork(d.sort())) {
+            if (!Senses.WHICH.matcher(d.which()).matches()) throw new IllegalArgumentException("storage or a scanner is found by where it is plugged in and what it says that it is: set it up with hermod lend <machine> " + d.sort());
+        }
         else if (d.sort().equals("usb") ? !d.which().matches("[0-9a-f]{4}:[0-9a-f]{4}") : !d.which().matches("[A-Za-z0-9._-]{0,64}")) {
             throw new IllegalArgumentException(d.sort().equals("usb") ? "a USB device is found by its maker and product, as lsusb shows them: 1d6b:0002" : "say how the device is found in letters, digits, dots, dashes and underscores, 64 at most");
         }
@@ -323,12 +352,20 @@ final class Devices implements AutoCloseable {
         for (var o : others) {
             if (d.name().equals(o.name())) throw new IllegalArgumentException("another device of this machine is called " + d.name());
             if (d.port() == o.port()) throw new IllegalArgumentException("another device of this machine is reached at port " + d.port());
+            // One device is lent one way at a time: as the USB device that it is, or by what is done with it; and under one name.
+            if (WorkCarrier.isWork(d.sort()) && d.sort().equals(o.sort()) && d.which().equals(o.which())) throw new IllegalArgumentException("this machine lends that already, under the name " + o.name() + "; stop that first");
+            if (d.sort().equals("usb") && WorkCarrier.isWork(o.sort()) && idsOf(o).equals(d.which()) || o.sort().equals("usb") && WorkCarrier.isWork(d.sort()) && idsOf(d).equals(o.which())) {
+                throw new IllegalArgumentException("a device is lent as the USB device that it is or by what is done with it, and not both; this machine lends that one already, as " + kind(o.sort()) + ", under the name " + o.name() + "; stop that first");
+            }
             // A machine has one of each. Under two names two people could have it at once.
             if (d.sort().equals(o.sort()) && List.of("speakers", "screen").contains(d.sort())) throw new IllegalArgumentException("this machine lends its " + d.sort() + " already, under the name " + o.name() + "; stop that first");
         }
         if (d.sort().equals("printer") && !PrinterCarrier.isQueue(d.which())) throw new IllegalArgumentException(PrinterCarrier.WHICH_QUEUE);
         return d;
     }
+
+    /** The maker and product of storage or a scanner, from what it was written down as: place/maker:product/serial number/part. */
+    private static String idsOf(Home.SharedDevice d) { var p = d.which().split("/"); return p.length < 2 ? "" : p[1]; }
 
     /** Of the devices in the settings, those that can be lent as they are said; the first of two with one name or one port. */
     static List<Home.SharedDevice> lendable(List<Home.SharedDevice> all, Runnable notUnderstood) {
@@ -371,7 +408,7 @@ final class Devices implements AutoCloseable {
 
     /** What somebody at another machine, or this one, asks of a device here: to have it, to give it back, or how it is. */
     ObjectNode asked(String what, String personId, String machineId, Map<String, String> params) throws IOException {
-        if (params.containsKey("open")) return open(what, personId, machineId, params.get("certificate"), minutes(params.get("for")));
+        if (params.containsKey("open")) return open(what, personId, machineId, params.get("certificate"), minutes(params.get("for")), params.containsKey("write"));
         if (params.containsKey("close")) return close(what, personId);
         return of(what, personId, machineId);
     }
@@ -388,10 +425,15 @@ final class Devices implements AutoCloseable {
      * @param certificate the certificate of the other end of the protected way, from the request that they signed
      * @param minutes     for how long
      */
-    ObjectNode open(String what, String personId, String machineId, String certificate, int minutes) throws IOException {
+    ObjectNode open(String what, String personId, String machineId, String certificate, int minutes) throws IOException { return open(what, personId, machineId, certificate, minutes, false); }
+
+    /** @param writes whether they asked to write to it too: that takes a grant that says so, and is lent only to whoever asks */
+    ObjectNode open(String what, String personId, String machineId, String certificate, int minutes, boolean writes) throws IOException {
         var device = device(what);
         // Once more behind the door, by the door's rule: something that stands in for the door must not lend it.
         if (!rights.may(personId, what)) throw new IllegalArgumentException("you may not use that device");
+        if (writes && !device.sort().equals("storage")) throw new IllegalArgumentException(NOT_WRITTEN_TO);
+        if (writes && !rights.mayWrite(personId, what)) throw new IllegalArgumentException(FOR_READING);
         if (kept(what)) throw new IllegalArgumentException("it is not lent now"); // and nobody is told why
         if (minutes < LEAST || minutes > MOST) throw new IllegalArgumentException("a device is lent for a minute at least and for twelve hours at most");
         LoanKeys.read(certificate); // what is wrong with it is said before anything of a loan that there is ends for it
@@ -430,11 +472,12 @@ final class Devices implements AutoCloseable {
                     keys = LoanKeys.make(under, device.address());
                     keys.trusting(certificate);
                     begun = true;
-                    var lent = carrier.lend(device);
+                    var lent = carrier.lend(device, writes, minutes);
                     lent = new Carrier.Lent(lent.port(), lent.socket(), lent.once(), told(lent.told()));
                     way = pipes.get().lend(keys, device.address(), device.port(), lent);
-                    var until = clock.instant().plus(Duration.ofMinutes(minutes)).truncatedTo(ChronoUnit.MILLIS);
-                    loan = new Loan(what, personId, machineId, device, carrier, lent, until, keys, way, new AtomicReference<>(clock.instant()), new AtomicReference<>(clock.instant()));
+                    var began = clock.instant();
+                    var until = began.plus(Duration.ofMinutes(minutes)).truncatedTo(ChronoUnit.MILLIS);
+                    loan = new Loan(what, personId, machineId, device, carrier, lent, writes, began, until, keys, way, new AtomicReference<>(began), new AtomicReference<>(began));
                     said = answer(loan);
                 } catch (IOException | RuntimeException e) {
                     if (way != null) Pipes.stop(way);
@@ -453,6 +496,8 @@ final class Devices implements AutoCloseable {
                     // For whoever runs this machine: the carrier's words, which name no device and nobody.
                     log.warn("hermod: a device ({}) could not be lent: {}", device.sort(), e.getMessage());
                     // What went wrong here is this machine's, such as an address of its own that will not do, and not the asker's.
+                    // Of what they can do something about, they are told the kind of it.
+                    if (e instanceof IllegalArgumentException && !NotNow.kind(e.getMessage()).isEmpty()) throw new NotNow(NotNow.kind(e.getMessage()), e);
                     if (e instanceof IllegalArgumentException) throw new IOException(e.getMessage(), e);
                     throw e;
                 }
@@ -461,10 +506,11 @@ final class Devices implements AutoCloseable {
             } finally {
                 if (byUsb) usb.unlock();
             }
-            if (closed) { // this ended while it began: nothing would look after it, and it would go on
-                end(loan);
-                throw new IllegalArgumentException("it is not lent now");
-            }
+            theirs.put(what, false); // the helper has hidden it for the loan
+            // This ended while it began, and nothing would look after it. Or somebody at this machine said "mine" meanwhile, and was told that it is not out.
+            boolean not = true;
+            try { not = closed || kept(what); } finally { if (not) end(loan); }
+            if (not) throw new IllegalArgumentException("it is not lent now");
             return said;
         } finally {
             one.unlock();
@@ -485,6 +531,9 @@ final class Devices implements AutoCloseable {
      * nothing is said.
      */
     ObjectNode close(String what, String personId) throws IOException {
+        var said = LocalSocket.JSON.createObjectNode().put("lent", false);
+        var going = ending.get(what);
+        if (going != null && going.personId().equals(personId)) return said.put("back", false); // it is being taken from them just now, and that may take its time
         var one = lock(what);
         try {
             if (!one.tryLock(10, TimeUnit.SECONDS)) throw new IllegalArgumentException("it is being lent or taken back just now; try again in a moment");
@@ -500,7 +549,79 @@ final class Devices implements AutoCloseable {
             one.unlock();
         }
         if (ended) tell(what);
-        return LocalSocket.JSON.createObjectNode().put("lent", false);
+        // Whoever had it last, also where the loan was over before they gave it back: is it let go, and may it be pulled out? The first says
+        // no until all of it is on the stick, and the second yes only when it was looked at now.
+        if (!personId.equals(had.get(what)) || loans.containsKey(what)) return said;
+        if (isOut(what)) return said.put("back", false);
+        return canBePulledOut(what) ? said.put("unplug", true) : said;
+    }
+
+    /** That nothing of this machine has that storage mounted or open, by the helper, which looks now. Not where it is another sort, or where that could not be asked. */
+    private boolean canBePulledOut(String what) {
+        try {
+            for (var d : settings) if (what(d).equals(what)) return d.sort().equals("storage") && carriers.get(d.sort()) instanceof WorkCarrier w && w.whether(d).equals(WorkCarrier.FREE);
+            return false;
+        } catch (IOException | RuntimeException notAsked) {
+            return false;
+        }
+    }
+
+    /**
+     * Whoever is at this machine has said that it is theirs: storage of it is there for them from now on, on their desktop as any
+     * stick is, until they release it. And whether it can be pulled out as it is.
+     *
+     * @return what the helper found when it looked: {@link WorkCarrier#FREE}, {@link WorkCarrier#USED} by somebody at this machine,
+     *         {@link WorkCarrier#LENT} where it is not let go yet, {@link WorkCarrier#GONE}; or nothing, where that could not be asked
+     */
+    String toWhoeverIsHere(Home.SharedDevice device) {
+        var what = what(device);
+        var one = lock(what);
+        boolean got = false;
+        try {
+            got = one.tryLock(2, TimeUnit.SECONDS);
+            // Somebody is at it: a loan of it is beginning or ending, and what comes of that is not known yet.
+            if (!got || isOut(what)) return WorkCarrier.LENT;
+            if (!(carriers.get(device.sort()) instanceof WorkCarrier w)) return "";
+            var is = w.show(device);
+            if (!is.equals(WorkCarrier.LENT)) theirs.put(what, true);
+            return is;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "";
+        } catch (IOException | RuntimeException notAsked) {
+            return "";
+        } finally {
+            if (got) one.unlock();
+        }
+    }
+
+    /**
+     * Storage that is lent belongs to the house, and the desktop of this machine does not see it; but while somebody here has said
+     * "mine" it is theirs, and seen. The helper is told each time that this changes, and after a start once. When it goes back to the
+     * house while somebody has it open, it stays theirs until they let it go.
+     */
+    private void whose() {
+        for (var d : settings) {
+            var what = what(d);
+            if (!d.sort().equals("storage") || !(carriers.get(d.sort()) instanceof WorkCarrier w)) continue;
+            boolean now;
+            try { now = kept(what); } catch (RuntimeException cannotTell) { continue; }
+            if (theirs.get(what) instanceof Boolean known && known == now || isOut(what)) continue;
+            if (now) { toWhoeverIsHere(d); continue; }
+            var last = askedWhose.get(what);
+            if (last != null && clock.instant().isBefore(last.plus(ASKS_WHETHER_OPEN))) continue;
+            var one = lock(what);
+            if (!one.tryLock()) continue;
+            try {
+                if (isOut(what)) continue;
+                askedWhose.put(what, clock.instant());
+                if (w.hide(d)) theirs.put(what, false);
+            } catch (IOException | RuntimeException notNow) {
+                // asked again a little later; and a loan sees to it by itself, or does not begin
+            } finally {
+                one.unlock();
+            }
+        }
     }
 
     /** How it is, as somebody may be told: all of it if they have it, else only whether it is free, by the rules by which it is lent. */
@@ -525,11 +646,43 @@ final class Devices implements AutoCloseable {
     boolean isFree(String what) { return !isOut(what) && !heldByAnother(what); }
 
     /** Whether anybody said "mine" for all of this machine, so that this is not lent now. */
-    boolean kept(String what) { return Senses.isSense(sortOf(what)) ? rights.minePersons() : rights.mine(); }
+    boolean kept(String what) {
+        if (!Senses.isSense(sortOf(what))) return rights.mine();
+        var carrier = carriers.get(sortOf(what));
+        return rights.minePersons() || carrier != null && settings.stream().filter(d -> what(d).equals(what)).anyMatch(carrier::rests);
+    }
 
     /** Which of the two sorts that are a person's are out now, also where one could not be taken back yet. */
     java.util.Set<String> sensesOut() {
         return java.util.stream.Stream.of(loans, ending, unreturned).flatMap(m -> m.keySet().stream()).map(Devices::sortOf).filter(Senses::isSense).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    /**
+     * That a device cannot be lent just now, and for a reason about which whoever asked can do something. They are told the kind of it,
+     * as one of these sentences, and never what this machine found: that can name what is on it, or what runs here. The rest is
+     * in this machine's own log.
+     */
+    static final class NotNow extends IOException {
+        private static final long serialVersionUID = 1;
+        static final String IN_USE = "it is open or in use at that machine. Ask whoever is there to close it and to unmount it",
+            NOTHING = "it is not plugged in there now, or no card is in the reader",
+            KIND = "what is plugged in there now is of a kind that is not lent";
+
+        NotNow(String kind, Exception why) { super(kind, why); }
+
+        /** Which of them a refusal of the helper is, by its fixed words; empty where it is none. */
+        static String kind(String why) {
+            if (why == null) return "";
+            if (List.of("that is not lent", "which is lent only when ").stream().anyMatch(why::contains)) return KIND;
+            if (List.of("a disk in it is ", "a program of this machine is using it", "somebody at this machine has opened it", "it is lent another way now", "it is lent under another name now").stream().anyMatch(why::startsWith)) return IN_USE;
+            if (List.of("it is not plugged in now", "there is no disk in it now", "nothing is on it now", "it was pulled out").stream().anyMatch(why::startsWith) || why.contains(" is not on it now")) return NOTHING;
+            return "";
+        }
+    }
+
+    /** The storage and the scanners that are out now, by their names, also where one could not be let go yet. */
+    java.util.Set<String> worksOut() {
+        return java.util.stream.Stream.of(loans, ending, unreturned).flatMap(m -> m.keySet().stream()).filter(w -> WorkCarrier.isWork(sortOf(w))).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
     }
 
     // ── counting ──
@@ -569,6 +722,8 @@ final class Devices implements AutoCloseable {
         try {
             var now = clock.instant();
             count(loan, now);
+            // To see what is on a stick takes less than a second, and that somebody did it all day is to be seen all the same.
+            if (WorkCarrier.isWork(loan.device().sort()) && loan.counted().get().equals(loan.began())) ran.add(rights.today(now), loan.personId(), loan.device().sort(), loan.device().owner(), 1, 0);
             ran.add(rights.today(now), loan.personId(), loan.device().sort(), loan.device().owner(), 0, loan.carrier().documents(loan.device()));
             ran.keep(now, rights.today(now), true);
         } catch (IOException | RuntimeException e) {
@@ -586,10 +741,26 @@ final class Devices implements AutoCloseable {
      * @return what could not be looked at; empty when everything was
      */
     String look() {
-        looking.lock();
+        // What is over ends first, and what does not come back by itself is asked for after that: a stick that is slow to be let go
+        // keeps nobody waiting who has just said that the camera is to be off.
+        var trouble = overs();
+        tidying.lock();
         try {
             tidy();
             again();
+            whose();
+        } catch (RuntimeException e) {
+            said("the devices that are lent could not all be looked at");
+        } finally {
+            tidying.unlock();
+        }
+        return trouble;
+    }
+
+    /** End every loan that may last no longer: cameras and microphones first. */
+    private String overs() {
+        looking.lock();
+        try {
             if (loans.isEmpty()) {
                 said("");
                 return "";
@@ -598,10 +769,12 @@ final class Devices implements AutoCloseable {
             var have = settings;
             Boolean mine = null; // asked once, when a loan needs it
             var trouble = "";
-            for (var loan : loans.values().stream().sorted(Comparator.comparing(Loan::what)).toList()) {
+            for (var loan : loans.values().stream().sorted(Comparator.comparing((Loan l) -> !Senses.isSense(l.device().sort())).thenComparing(Loan::what)).toList()) {
+                boolean there = loan.carrier().isThere(loan.lent());
+                if (!there && WorkCarrier.isWork(loan.device().sort())) log.info("hermod: a device ({}) that was lent is not plugged in any more, or what works with it has ended: its loan is over", loan.device().sort());
                 boolean over = !now.isBefore(loan.until()) || !have.contains(loan.device()) || !loan.way().isAlive()
                     || Senses.isSense(loan.device().sort()) && !now.isBefore(loan.heard().get().plus(UNHEARD))
-                    || !loan.carrier().isThere(loan.lent());
+                    || !there;
                 if (!over) {
                     try {
                         if (Senses.isSense(loan.device().sort())) {
@@ -618,7 +791,7 @@ final class Devices implements AutoCloseable {
                 }
                 if (!over) {
                     try {
-                        over = !rights.may(loan.personId(), loan.what());
+                        over = !rights.may(loan.personId(), loan.what()) || loan.writes() && !rights.mayWrite(loan.personId(), loan.what()); // what they may only read from now on, they borrow anew
                     } catch (RuntimeException e) {
                         over = true;
                         trouble = CANNOT_TELL;
@@ -725,6 +898,7 @@ final class Devices implements AutoCloseable {
         try {
             if (loans.get(loan.what()) != loan) return false;
             ending.put(loan.what(), loan); // before it is out of the other: at no moment does it read free
+            had.put(loan.what(), loan.personId());
             if (!loans.remove(loan.what(), loan)) { ending.remove(loan.what(), loan); return false; }
             boolean whole = true;
             // What takes a stream is ended before the way: a way that ends first looks to it like the end of what was sent,

@@ -234,7 +234,7 @@ class SpeakersAndAScreenAreLentInTheSessionOfWhoeverIsLoggedInAndNobodyElsesTest
         assertThat(m.list.resolve("wall")).content().isEqualTo("screen\n");
         assertThat(m.root("add", "Box", "speakers").last()).startsWith("hermod: a device's name is a small word");
         assertThat(m.root("add", "../x", "screen").last()).startsWith("hermod: a device's name is a small word");
-        assertThat(m.root("add", "box", "speakers", "loud").last()).startsWith("hermod: root lends USB devices, speakers, a screen, a camera and a microphone here");
+        assertThat(m.root("add", "box", "speakers", "loud").last()).startsWith("hermod: root lends USB devices, speakers, a screen, a camera, a microphone, storage and a scanner here");
     }
 
     @Test

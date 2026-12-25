@@ -124,6 +124,44 @@ class WhatIsSentIsBorrowedForThatAloneAndGivenBackWhateverHappensTest {
 
     private static final String GIVEN_BACK = "use {machine=tank, name=paper, stop=yes}";
 
+    /** A Mac, whose helper is there, and a script in the place of from-mac.sh that does this when it is asked whether it may, and when it sends. */
+    private Sending onAMac(String ready, String sends) throws IOException {
+        stand("app", "");
+        stand("from-mac.sh", "case $1 in ready) " + ready + " ;; send) " + sends + " ;; esac\n");
+        var s = new Sending(this::ask, q -> { prompts.add(q); return "1111"; }, said::add, env);
+        s.mac = true;
+        s.app = bin.resolve("app");
+        s.fromMac = bin.resolve("from-mac.sh");
+        s.theirs = said::add;
+        return s;
+    }
+
+    @Test
+    void a_mac_sends_its_own_screen_and_what_plays_there_only_after_macos_allowed_it() throws Exception {
+        takes = "mpegts";
+        onAMac("echo 'hermod: Click there' >&2", "printf 'its screen'").showThisScreen(new HashMap<>(Map.of("display", "2")));
+        assertThat(Files.readAllLines(ran)).containsExactly("from-mac.sh", "ready", "screen", "from-mac.sh", "send", "screen", "2");
+        assertThat(arrived).singleElement().isEqualTo("its screen".getBytes(StandardCharsets.UTF_8));
+        assertThat(said.get(0)).as("what to click is said before anything else").isEqualTo("hermod: Click there");
+        assertThat(asked).last().asString().contains("stop=yes");
+        takes = "pcm";
+        Files.delete(ran);
+        onAMac(":", "printf 'its sound'").playWhatPlaysHere(new HashMap<>());
+        assertThat(Files.readAllLines(ran)).containsExactly("from-mac.sh", "ready", "sound", "from-mac.sh", "send", "sound", "1");
+        asked.clear();
+        assertThatThrownBy(() -> onAMac("echo 'hermod: macOS does not allow it' >&2; exit 1", "printf x").showThisScreen(new HashMap<>())).hasMessage("nothing was sent, and nothing was borrowed for it");
+        assertThat(said).contains("hermod: macOS does not allow it");
+        assertThat(asked).as("nothing is borrowed for what cannot be sent").isEmpty();
+        assertThatThrownBy(() -> onAMac(":", "exit 1").playWhatPlaysHere(new HashMap<>())).hasMessage("what is sent from this Mac could not go on to the end");
+        takes = "mpegts";
+        assertThatThrownBy(() -> onAMac(":", "printf x; exit 3").showThisScreen(new HashMap<>())).as("not: sent to its end").hasMessageStartingWith("it was ended at this Mac, in the menu of macOS");
+        assertThatThrownBy(() -> onAMac(":", "printf x; exit 4").showThisScreen(new HashMap<>())).hasMessageContaining("somebody else is at the screen of this Mac now");
+        assertThatThrownBy(() -> onAMac(":", ":").showThisScreen(new HashMap<>(Map.of("display", "x; id")))).hasMessage("displays are numbered from 1");
+        var none = onAMac(":", ":");
+        Files.delete(bin.resolve("app"));
+        assertThatThrownBy(() -> none.showThisScreen(new HashMap<>())).hasMessage(OnAMac.NO_HELPER);
+    }
+
     @Test
     void a_document_is_sent_as_it_is_and_what_was_borrowed_for_it_goes_back() throws Exception {
         var one = file("one.txt", "the first");
@@ -220,7 +258,7 @@ class WhatIsSentIsBorrowedForThatAloneAndGivenBackWhateverHappensTest {
 
         // And after it was ended nothing more is borrowed.
         asked.clear();
-        assertThatThrownBy(() -> t.play(one, Map.of())).hasMessage("ended");
+        assertThatThrownBy(() -> t.play(one, Map.of())).hasMessage("stopped here");
         assertThat(asked).noneMatch(a -> a.startsWith("use"));
     }
 

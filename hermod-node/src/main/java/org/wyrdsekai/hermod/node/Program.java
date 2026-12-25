@@ -84,6 +84,8 @@ final class Program implements AutoCloseable {
         carriers.put("screen", seat);
         var sense = new SenseCarrier(line -> helper().ask(line), () -> letIn);
         Senses.SORTS.forEach(s -> carriers.put(s, sense));
+        var work = new WorkCarrier(line -> helper().ask(line), () -> letIn, Path.of("/sys"));
+        WorkCarrier.SORTS.forEach(s -> carriers.put(s, work));
         this.devices = new Devices(home.state().resolve("lending"), List.of(), carriers, () -> pipes, new Devices.Rights() {
             // Asked while this program begins anew, they wait until it has: nobody loses a device for that.
             @Override public boolean may(String person, String what) {
@@ -94,6 +96,13 @@ final class Program implements AutoCloseable {
                     }
                     var thing = deviceThings.get(what);
                     return thing != null && mayByName(open.list(), person, thing, clock.instant());
+                }
+            }
+            @Override public boolean mayWrite(String person, String what) {
+                synchronized (Program.this) {
+                    if (open == null) throw new IllegalStateException("the house is not open");
+                    var thing = deviceThings.get(what);
+                    return thing != null && mayByName(open.list(), person, thing, clock.instant(), org.wyrdsekai.hermod.RecordBody.Grant.WRITE);
                 }
             }
             @Override public boolean mine() {
@@ -153,11 +162,14 @@ final class Program implements AutoCloseable {
      * house list alone would let in a grant for everything: it is theirs; or a grant names it, or they may manage it and a
      * grant lets them use it. In the hours of that grant.
      */
-    static boolean mayByName(HouseList list, String personId, org.wyrdsekai.hermod.Thing.OfferOf thing, Instant now) {
+    static boolean mayByName(HouseList list, String personId, org.wyrdsekai.hermod.Thing.OfferOf thing, Instant now) { return mayByName(list, personId, thing, now, org.wyrdsekai.hermod.RecordBody.Grant.USE); }
+
+    /** @param also what one and the same grant has to allow besides the use of it: to write to storage takes a grant that says both */
+    private static boolean mayByName(HouseList list, String personId, org.wyrdsekai.hermod.Thing.OfferOf thing, Instant now, String also) {
         boolean manages = list.may(personId, thing, org.wyrdsekai.hermod.RecordBody.Grant.MANAGE, now); // also whose it is, if they are in the house
         if (thing.ownerId().equals(personId)) return manages;
         return list.allowances(personId, thing, org.wyrdsekai.hermod.RecordBody.Grant.USE, now).stream()
-            .anyMatch(a -> a.open() && (manages || org.wyrdsekai.hermod.LocalAdmissionGate.names(a.grant().on(), thing.offer())));
+            .anyMatch(a -> a.open() && a.grant().may().contains(also) && (manages || org.wyrdsekai.hermod.LocalAdmissionGate.names(a.grant().on(), thing.offer())));
     }
 
     /** Start, with a house or without. */
@@ -407,7 +419,7 @@ final class Program implements AutoCloseable {
      * there: when the program begins anew, and when somebody here borrows. A carrier that is there already stays.
      */
     void carriersAsTheMachineIs() {
-        if (carriers.containsKey("usb") || !java.nio.file.Files.exists(devicesSocket)) return;
+        if (carriers.containsKey("usb") || OnAMac.here() || !java.nio.file.Files.exists(devicesSocket)) return;
         carriers.putIfAbsent("usb", new UsbCarrier(helper()));
     }
 
@@ -420,7 +432,7 @@ final class Program implements AutoCloseable {
     volatile Path carry = Path.of("/opt/hermod/carry.sh");
     volatile LetIn letIn = LetIn.HERE;
     /** The two ends of the protected way of a loan. A test puts something harmless in the place of socat. */
-    volatile Pipes pipes = new Pipes(Path.of("/usr/bin/socat"), Pipes.REAL);
+    volatile Pipes pipes = Pipes.here();
     /** These two outlive a new beginning: a loan goes on when what else this machine lends changes. */
     private final Devices devices;
     private final Senses senses;
@@ -733,6 +745,22 @@ final class Program implements AutoCloseable {
         try { o.ledger().close(); } catch (IOException e) { /* the lock goes with the program */ }
         if (server != null) server.close();
         server = null;
+    }
+
+    /**
+     * What this machine is to do for the house and does not do now, each by its kind. That the service answers says that it
+     * has read what it keeps and is in the house; it answers too where one of these did not start.
+     */
+    synchronized List<String> notWorking() {
+        var o = open;
+        var all = new ArrayList<String>();
+        if (o == null) return all;
+        var self = o.list().machine(o.key().id(), clock.instant());
+        if (self.good() && self.body().carries() && (server == null || !server.isRunning())) all.add("the message server of the house");
+        if (o.settings().page() != null && !pageProblem.isEmpty()) all.add("the page for phones");
+        if (!spaceProblem().isEmpty()) all.add("the space that it lends");
+        if (!roomsProblem().isEmpty()) all.add("the rooms");
+        return all;
     }
 
     private void look() {

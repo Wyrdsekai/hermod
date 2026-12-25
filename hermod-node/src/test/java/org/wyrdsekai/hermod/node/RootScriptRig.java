@@ -30,8 +30,8 @@ final class RootScriptRig {
 
     /** What the scripts may use as they are: they read and write files, and reach nothing else. */
     private static final List<String> PLAIN = List.of("sh", "cat", "sed", "grep", "awk", "sort", "comm", "tr", "cut", "head", "tail", "mktemp", "rm",
-        "mkdir", "rmdir", "cp", "ln", "stat", "readlink", "date", "printf", "env", "dirname", "basename", "uname", "hostname", "sleep", "true",
-        "false", "wc", "ls", "touch", "install", "tee", "od", "timeout", "flock", "xargs", "test", "[", "expr", "realpath");
+        "mkdir", "rmdir", "diff", "cp", "ln", "stat", "readlink", "date", "printf", "env", "dirname", "basename", "uname", "hostname", "sleep", "true",
+        "false", "wc", "ls", "touch", "install", "tee", "od", "timeout", "flock", "xargs", "test", "[", "expr", "realpath", "perl", "setsid");
 
     private static final java.nio.file.attribute.FileAttribute<?> OPEN = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x"));
 
@@ -43,6 +43,7 @@ final class RootScriptRig {
 
     static void assumeItCanRun() throws Exception {
         assumeTrue(Files.isExecutable(Path.of("/bin/sh")), "a shell");
+        assumeTrue(found("unshare") != null, "a pretend root in a space of its own, which only Linux has: what a Mac's scripts do is tried there");
         for (var t : List.of("sed", "awk", "stat", "mktemp", "readlink")) assumeTrue(found(t) != null, t);
         var can = new ProcessBuilder("unshare", "-r", "true").redirectErrorStream(true).start();
         assumeTrue(can.waitFor(10, TimeUnit.SECONDS) && can.exitValue() == 0, "a space of its own can be made here");
@@ -106,6 +107,11 @@ final class RootScriptRig {
     /** Stand-ins that only write down that they were called, and succeed. */
     void standIns(String... names) throws IOException { for (var n : names) stand(n, "echo \"" + n + " $*\" >> \"$RAN\"\n"); }
 
+    /** Stand-ins that take the account and its group out of the made-up machine, as the real ones do. */
+    void accountsGo() throws IOException {
+        for (var e : Map.of("userdel", "passwd", "groupdel", "group").entrySet()) stand(e.getKey(), "echo \"" + e.getKey() + " $*\" >> \"$RAN\"\n[ ! -e \"$DIR/keeps-" + e.getValue() + "\" ] || exit 8\nsed -i \"/^$1:/d\" \"$HERMOD_TREE/etc/" + e.getValue() + "\"\n");
+    }
+
     /** A word to the stand-ins, which they look for as a file. */
     void says(String what) throws IOException { Files.writeString(dir.resolve(what), ""); }
 
@@ -162,13 +168,54 @@ final class RootScriptRig {
         return run(all);
     }
 
+    /** The same, begun and not waited for: what it says goes into this file. A signal to the process reaches the script itself. */
+    Process begin(Path says, String... words) throws IOException {
+        var all = new ArrayList<>(List.of("unshare", "-r", "/bin/sh", script.toString()));
+        all.addAll(List.of(words));
+        var b = new ProcessBuilder(all).directory(dir.toFile()).redirectErrorStream(true).redirectOutput(says.toFile()).redirectInput(new java.io.File("/dev/null"));
+        b.environment().clear();
+        b.environment().putAll(environment());
+        b.environment().put("HERMOD_TOOLS", tools().toString());
+        return b.start();
+    }
+
+    /** The same with a line, as SSH begins one: whoever asked for it reads what it says from the process, or has gone. */
+    Process begin(String line) throws IOException {
+        var b = new ProcessBuilder("unshare", "-r", "/bin/sh", "-c", line).directory(dir.toFile()).redirectInput(new java.io.File("/dev/null"));
+        b.environment().clear();
+        b.environment().putAll(environment());
+        b.environment().put("HERMOD_TOOLS", tools().toString());
+        return b.start();
+    }
+
     /** A line of the system, run as root as the system would: such as what a unit starts. */
     Said system(String line) throws Exception { return run(List.of("unshare", "-r", "/bin/sh", "-c", line)); }
+
+    /**
+     * The programs of a Mac's system, each where a script names it by its whole path: the stand-ins, and else the plain
+     * ones. A script of a Mac is told of this folder by HERMOD_TOOLS, and finds nothing by its PATH that is not the system's.
+     */
+    private Path tools() throws IOException {
+        var at = dir.resolve("tools");
+        var leads = new TreeMap<String, Path>();
+        for (var from : List.of(plain, bin)) try (var all = Files.list(from)) { all.forEach(p -> leads.put(p.getFileName().toString(), p)); }
+        for (var d : List.of("bin", "sbin", "usr/bin", "usr/sbin", "usr/libexec")) {
+            var in = Files.createDirectories(at.resolve(d));
+            // Only what is another by now is changed, and in one step: something that an earlier script left at work may be using these.
+            for (var e : leads.entrySet()) {
+                var link = in.resolve(e.getKey());
+                if (Files.isSymbolicLink(link) && Files.readSymbolicLink(link).equals(e.getValue())) continue;
+                Files.move(Files.createSymbolicLink(in.resolve(".new"), e.getValue()), link, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            }
+        }
+        return at;
+    }
 
     private Said run(List<String> command) throws Exception {
         var b = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true);
         b.environment().clear();
         b.environment().putAll(environment());
+        b.environment().put("HERMOD_TOOLS", tools().toString());
         var p = b.start();
         p.getOutputStream().close();
         var out = Ends.said(p, 45);

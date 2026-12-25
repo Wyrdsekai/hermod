@@ -295,6 +295,20 @@ class SeveralMachinesOfOneHouseTest {
         }
     }
 
+    /** A carrier that begins anew for the page takes the desk's connection with it: what the desk hears of the page comes a moment after the page is there. */
+    @Test
+    void where_a_carrier_serves_the_page_the_desk_says_when_it_has_heard_and_then_a_phone_can_be_added() throws Exception {
+        for (var name : List.of("east", "west", "east")) { // the desk is with one of the two, and once more where it served it already
+            var since = desk.says("sam", "page-heard", "machine", name, "since", "0").path("since").asText();
+            assertThat(desk.says("sam", "page-heard", "machine", name, "since", since).path("heard").asBoolean()).as("what was heard before does not count").isFalse();
+            clock.pass(Duration.ofMillis(1));
+            all.get(name).says("root", "page", "at", "127.0.0.1:0");
+            soon("the desk hears that " + name + " serves the page", () -> desk.says("sam", "page-heard", "machine", name, "since", since).path("heard").asBoolean());
+            clock.pass(Duration.ofSeconds(31)); // a door takes nothing in its first half minute
+            soon("and that machine takes the code of a phone", () -> { try { return desk.says("sam", "pair", "machine", name).path("url").asText().startsWith("https://127.0.0.1"); } catch (IllegalArgumentException half) { if (String.valueOf(half.getMessage()).contains("no machine serves")) throw half; return false; } });
+        }
+    }
+
     @Test
     void a_program_of_the_house_on_a_machine_that_serves_no_page_answers_a_phone_and_is_told_who_asks() throws Exception {
         var west = all.get("west");

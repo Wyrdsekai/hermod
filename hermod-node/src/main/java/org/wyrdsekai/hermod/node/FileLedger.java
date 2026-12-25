@@ -96,6 +96,18 @@ public final class FileLedger implements DoorLedger, AutoCloseable {
         if (old) Home.replace(file, kept.toByteArray());
     }
 
+    /** Whether this program can read such lines at all. A line that was cut short is no matter, as when it is read in earnest. */
+    static void readable(Path file) throws IOException {
+        if (!Files.exists(file)) return;
+        try (var lines = Files.lines(file)) {
+            for (var text : (Iterable<String>) lines::iterator) {
+                try { JSON.readValue(text, Line.class); }
+                catch (com.fasterxml.jackson.databind.exc.InvalidDefinitionException e) { throw e; } // it is the program that lacks something
+                catch (com.fasterxml.jackson.core.JacksonException e) { /* this line, and not the others */ }
+            }
+        }
+    }
+
     private static Line read(String text) {
         try { return JSON.readValue(text, Line.class); } catch (com.fasterxml.jackson.core.JacksonException e) { return null; } // cut short when the machine lost power
     }

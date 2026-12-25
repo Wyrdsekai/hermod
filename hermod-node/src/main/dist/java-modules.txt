@@ -1,0 +1,12 @@
+# The parts of Java that hermod uses, and so the parts that the Java it brings along has. scripts/fetch-java.sh makes
+# that Java from this list, and the install refuses a Java that lacks one of them. The build works out from the
+# program itself what it uses, and fails if this list has one too few or one too many
+# (./gradlew :hermod-node:checkJavaModules).
+java.base         # everything else stands on it; keytool, with which somebody adds an authority of their own, is in it too
+java.logging      # the libraries for messages (jnats) and for JSON (jackson) write their log with it
+java.management   # on a Mac and on Windows: how busy the machine is
+java.net.http     # asks model servers and Syncthing
+java.xml          # writes the settings of Syncthing
+jdk.httpserver    # the page for phones, and the other addresses at which it answers
+jdk.management    # and how much memory it has
+jdk.net           # who it is that knocks at the program's own door on this machine

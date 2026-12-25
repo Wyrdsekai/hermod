@@ -8,6 +8,8 @@
 # which it follows anew each time the service starts. So the folder, and every folder above it, must be one that nobody
 # but root can change: or somebody else could put a link where the space is to be, or in the place of a folder on the
 # way to it, and root would give the service whatever the link leads to, such as the folder of the system's units.
+# On a Mac sudo keeps the PATH of whoever typed it, and on it can be folders that are not root's.
+[ "$(/usr/bin/uname -s 2>/dev/null)" != Darwin ] || { PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; }
 set -eu
 in=${1:-}
 no() { echo "hermod: $*" >&2; exit 1; }

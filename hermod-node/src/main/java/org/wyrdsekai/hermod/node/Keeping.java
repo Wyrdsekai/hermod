@@ -108,7 +108,7 @@ final class Keeping {
                 whose = Files.exists(state) ? LocalSocket.JSON.readTree(Files.readAllBytes(state)).path("as").asText() : "";
             } catch (IOException e) { /* then it is asked for below */ }
             if (whose.isEmpty()) whose = System.getenv().getOrDefault("SUDO_USER", "");
-            if (whose.isEmpty() || whose.equals("root")) throw new IllegalArgumentException("root is nobody in the house. With sudo, the copies are yours: sudo hermod keep /etc");
+            if (whose.isEmpty() || whose.equals("root")) throw new IllegalArgumentException("root is nobody in the house. With sudo, the copies are yours: " + OnAMac.sudoHermod() + " keep /etc");
         }
         return new Keeping(home, Path.of(own != null ? own : System.getProperty("os.name", "").startsWith("Windows") ? System.getenv().getOrDefault("ProgramFiles", "C:\\Program Files") + "\\hermod\\restic.exe" : "/opt/hermod/restic"), ask, System.out::println, Clock.systemDefaultZone(), Keeping::does, whose, Path.of("/"));
     }
@@ -754,13 +754,13 @@ final class Keeping {
                 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
                 <plist version="1.0"><dict>
                   <key>Label</key><string>%s</string>
-                  <key>ProgramArguments</key><array><string>/usr/local/bin/hermod</string><string>keep</string><string>--now</string></array>
+                  <key>ProgramArguments</key><array><string>/opt/hermod/bin/hermod</string><string>keep</string><string>--now</string></array>
                   <key>StartInterval</key><integer>86400</integer>
                   <key>ProcessType</key><string>Background</string>
                 </dict></plist>
                 """.formatted(NAME));
-            does.it("launchctl", "bootout", where + "/" + NAME);
-            return does.it("launchctl", "bootstrap", where, agent().toString());
+            does.it("/bin/launchctl", "bootout", where + "/" + NAME);
+            return does.it("/bin/launchctl", "bootstrap", where, agent().toString());
         }
         Files.createDirectories(units());
         Files.writeString(units().resolve("hermod-keep.service"), "[Unit]\nDescription=Copies of " + (ofTheMachine() ? "this machine's" : "your") + " folders on a machine of the house\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/hermod keep --now\nNice=10\nIOSchedulingClass=idle\n");
@@ -770,7 +770,7 @@ final class Keeping {
 
     void notEveryDay() throws IOException {
         if (windows()) { does.it("schtasks", "/Delete", "/TN", task(windowsUser()), "/F"); return; }
-        if (mac()) does.it("launchctl", "bootout", (ofTheMachine() ? "system" : "gui/" + uid()) + "/" + NAME); else does.it(systemctl("disable", "--now", "hermod-keep.timer"));
+        if (mac()) does.it("/bin/launchctl", "bootout", (ofTheMachine() ? "system" : "gui/" + uid()) + "/" + NAME); else does.it(systemctl("disable", "--now", "hermod-keep.timer"));
         for (var f : List.of(agent(), units().resolve("hermod-keep.service"), units().resolve("hermod-keep.timer"))) Files.deleteIfExists(f);
         if (!mac()) does.it(systemctl("daemon-reload"));
     }

@@ -210,6 +210,11 @@ final class Words {
                 + (g.when().isEmpty() ? "" : ", " + g.when().stream().map(Words::hours).collect(Collectors.joining(" and "))) + (g.start().isAfter(now.plusSeconds(60)) ? ", from " + day(g.start()) : "")
                 + ", until " + day(r.signedAt().plusSeconds(r.validForSeconds()));
         }
+        // What is on a stick is read or written, and a grant of the use of it is for reading: whoever signs it reads which.
+        if (g.on() instanceof Target.Offers o && o.kind().equals(Offer.SERVICE) && Devices.isDevice(o.what()) && Devices.sortOf(o.what()).equals("storage") && g.may().contains(Grant.USE) && g.limits().isEmpty()) {
+            return "may " + (g.may().contains(Grant.WRITE) ? "read what is on, and copy to, " : "read what is on ") + on(g) + (g.when().isEmpty() ? "" : ", " + g.when().stream().map(Words::hours).collect(Collectors.joining(" and ")))
+                + (g.start().isAfter(now.plusSeconds(60)) ? ", from " + day(g.start()) : "") + ", until " + day(r.signedAt().plusSeconds(r.validForSeconds()));
+        }
         if (g.on() instanceof Target.People && g.may().equals(List.of(Grant.READ))) return "may read the house's list: who is in the house, and who may what, until " + day(r.signedAt().plusSeconds(r.validForSeconds()));
         var s = new StringBuilder("may ").append(g.may().contains(Grant.MANAGE) ? "give others the use of " : phone ? "ask the model on " : String.join(" and ", g.may()) + " ").append(on(g));
         if (!g.when().isEmpty()) s.append(", ").append(g.when().stream().map(Words::hours).collect(Collectors.joining(" and ")));

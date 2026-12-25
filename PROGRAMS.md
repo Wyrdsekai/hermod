@@ -138,7 +138,8 @@ where everybody can read it, and nowhere else.
 | keep backup copies of its folders, fetch them back, have them compared with the originals | space on the machine that keeps them | `hermod allow library tank/storage --up-to 50G` |
 | have a room (a closed-off space on a machine for its own programs), with a card if it may use the machine's cards | rooms | `hermod allow library tank/rooms` |
 | register a device of its own for synced folders, and sync a folder that somebody shared with it | space, and that person's grant for the folder | |
-| borrow a device that a machine lends: print, play sound, show a film, use what is plugged into it | that device, by its name | `hermod allow library tv/bigscreen` |
+| borrow a device that a machine lends: print, scan, play sound, show a film, read a USB stick, use what is plugged into it | that device, by its name | `hermod allow library tv/bigscreen` |
+| copy files to a USB stick that a machine lends | that stick, by its name, with `--write` | `hermod allow library north/stick --write` |
 | read the house's list | the list | `hermod allow library list` |
 | have a machine update itself, and restart | that machine's upkeep, where upkeep was switched on | `hermod allow library tank/upkeep` |
 
@@ -167,10 +168,17 @@ is refused, and the refusal says what runs. How it went is shown by the machine'
 request is started, what `updates` shows is about that request.
 
 **Devices.** A program of the house borrows a device as a person does (`hermod print`, `hermod play`, `hermod show`,
-`hermod use`), and is not asked for a PIN. The grant has to name the device: a grant for everything that a machine
-lends does not include its devices. A program cannot ask for a USB device of a kind that is not taken by default
-(`--whatever-it-is`); only a person says that. Whoever is at the machine that lends takes a device back with
-`hermod mine`, also from a program.
+`hermod files`, `hermod fetch`, `hermod put`, `hermod scan`, `hermod use`), and is not asked for a PIN. The grant has to
+name the device: a grant for everything that a machine lends does not include its devices. A program cannot ask for a
+USB device of a kind that is not taken by default (`--whatever-it-is`); only a person says that. A program may propose
+that it be given a stick to read. It cannot propose that it may copy to it: a person gives that of their own accord,
+with `--write`, at a computer. Whoever is at the machine that lends takes a device back with `hermod mine`, also from a
+program.
+
+A program can also speak with a stick or a scanner itself, without `hermod fetch` and the like. It borrows the device
+with `hermod use`, and then asks `devices` at the address (`POST /v1/house/devices`, see "Asking the house at the
+address"). Under `borrowed`, the answer has for each device `way`: the path of a socket on this machine, at which the
+device answers. `PROTOCOL.md`, §9, says what is asked and answered there.
 
 **A camera or a microphone.** A program of the house can be given one, by the person it belongs to and by nobody
 else: `hermod allow library tank/eye --for 1d`, always with how long. A program asks for it by proposing, and that

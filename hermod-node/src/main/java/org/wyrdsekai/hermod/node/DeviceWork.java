@@ -28,6 +28,8 @@ final class DeviceWork implements TaskExecutor {
             return TaskResult.ok(e.envelopeId(), devices.asked(j.offer().what(), e.personId(), e.machineId(), e.params()).toString(), 0);
         } catch (IllegalArgumentException wrong) {
             return TaskResult.fail(e.envelopeId(), wrong.getMessage());
+        } catch (Devices.NotNow kind) {
+            return TaskResult.fail(e.envelopeId(), "this device cannot be lent now: " + kind.getMessage());
         } catch (IOException wrong) {
             return TaskResult.fail(e.envelopeId(), "this device cannot be lent now");
         }

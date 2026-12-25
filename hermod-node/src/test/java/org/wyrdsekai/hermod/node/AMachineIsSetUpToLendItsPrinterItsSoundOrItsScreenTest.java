@@ -117,7 +117,7 @@ class AMachineIsSetUpToLendItsPrinterItsSoundOrItsScreenTest {
     void another_system_and_an_older_hermod_are_told_so() {
         there = there.replace("carry=yes\n", "");
         assertThatThrownBy(() -> at().lend("tank", "speakers", "", as("sound"))).hasMessage("the hermod on tank is older than this one and cannot lend or borrow devices: hermod install tank first");
-        system = "Darwin";
+        system = "FreeBSD";
         assertThatThrownBy(() -> at().lend("tank", "screen", "", as("tv"))).hasMessage(Install.LINUX_ONLY);
         assertThat(ran).noneMatch(c -> c.startsWith("sudo"));
     }

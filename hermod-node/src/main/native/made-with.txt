@@ -1,0 +1,10 @@
+# The libraries that theirs.json was made with. The build fails if it has others: ./scripts/native-list.sh makes both anew.
+eddsa-0.3.0.jar
+jackson-annotations-2.23.jar
+jackson-core-2.23.1.jar
+jackson-databind-2.23.1.jar
+jackson-datatype-jsr310-2.23.1.jar
+jnats-2.20.2.jar
+qrcodegen-1.8.0.jar
+slf4j-api-2.0.20.jar
+slf4j-simple-2.0.20.jar

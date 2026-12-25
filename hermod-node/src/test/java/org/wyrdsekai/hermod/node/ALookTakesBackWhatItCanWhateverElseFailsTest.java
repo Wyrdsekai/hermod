@@ -93,6 +93,48 @@ class ALookTakesBackWhatItCanWhateverElseFailsTest {
     }
 
     @Test
+    void a_stick_that_is_slow_to_be_let_go_keeps_nobody_waiting_who_says_that_the_camera_is_off() throws Exception {
+        var order = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        var socket = java.nio.file.Files.writeString(dir.resolve("in"), "");
+        var stick = new Home.SharedDevice("a-stick", "storage", "0000:00:14.0-usbv2-3.5/0781:5581/ABC123/0", "10.0.0.5", 22902);
+        var eye = new Home.SharedDevice("eye", "camera", "pci-0/046d:0825/-/0", "10.0.0.5", 22903, "ab".repeat(32), "", "", false);
+        // The loan of the stick is over, and what works with it still deletes what is left of a copy.
+        var slow = new WorkCarrier(line -> { order.add(line); return line.startsWith("work-lend") ? socket + " 3-3.5 3-7 sda 41" : "hermod: it could not be given back yet"; }, () -> new LetIn(Path.of("/bin/true"), c -> true), dir.resolve("sys"));
+        var usb = java.nio.file.Files.createDirectories(dir.resolve("sys/bus/usb/devices/3-3.5"));
+        java.nio.file.Files.writeString(usb.resolve("busnum"), "3");
+        java.nio.file.Files.writeString(usb.resolve("devnum"), "7");
+        var disk = java.nio.file.Files.createDirectories(dir.resolve("sys/class/block/sda"));
+        java.nio.file.Files.writeString(disk.resolve("size"), "9");
+        java.nio.file.Files.writeString(disk.resolve("diskseq"), "41");
+        var mine = new java.util.concurrent.atomic.AtomicBoolean();
+        var camera = new Devices.Carrier() {
+            @Override public Lent lend(Home.SharedDevice d) { return Lent.atPort(3240, false, Map.of()); }
+            @Override public void takeBack(Home.SharedDevice d) { order.add("the camera is off"); }
+            @Override public void borrow(String what, Path at, Map<String, String> told, Map<String, String> allowed) { }
+            @Override public void giveUp(String what, Path at) { }
+            @Override public void leftOver(Home.SharedDevice d) { }
+        };
+        try (var both = new Devices(dir.resolve("lending-both"), List.of(stick, eye), Map.of("storage", slow, "camera", camera), way::pipes, new Devices.Rights() {
+            @Override public boolean may(String personId, String what) { return true; }
+            @Override public boolean mine() { return mine.get(); }
+        }, clock)) {
+            for (var what : List.of("storage:a-stick", "camera:eye")) both.open(what, "ab".repeat(32), "cd".repeat(32), LoanKeys.make(dir.resolve("theirs"), "").shown(), 30);
+            order.clear();
+            mine.set(true);
+            both.look();
+            assertThat(order.get(0)).as("the camera before all, and the stick after it").isEqualTo("the camera is off");
+            assertThat(order).contains("work-back a-stick");
+            // And once more, with a stick that has not come back since the last look.
+            mine.set(false);
+            both.open("camera:eye", "ab".repeat(32), "cd".repeat(32), LoanKeys.make(dir.resolve("theirs"), "").shown(), 30);
+            order.clear();
+            mine.set(true);
+            both.look();
+            assertThat(order).containsExactly("the camera is off", "work-back a-stick");
+        }
+    }
+
+    @Test
     void while_all_can_be_told_nothing_is_taken_back_that_may_last() throws Exception {
         lend("usb:reader", 30);
         lend("screen:tv", 120);

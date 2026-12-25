@@ -117,6 +117,26 @@ class WhatIsReceivedOfACameraIsGivenBackWhateverHappensTest {
     }
 
     @Test
+    void at_a_mac_a_microphone_is_heard_with_the_player_that_a_mac_has_and_without_the_helper_its_own_screen_is_not_sent() throws Exception {
+        var system = System.getProperty("os.name");
+        System.setProperty("os.name", "Mac OS X");
+        try {
+            kind = "pcm";
+            sending().hear("ear", Map.of("on", "tank"));
+            assertThat(Files.readAllLines(ran)).containsExactly("mpv", "--no-config", "--no-terminal", "--no-input-terminal", "--ytdl=no", "--load-scripts=no", "--autoload-files=no", "--no-video", "--audio-display=no", "--input-media-keys=no",
+                "--demuxer=rawaudio", "--demuxer-rawaudio-format=s16le", "--demuxer-rawaudio-rate=48000", "--demuxer-rawaudio-channels=2", "--profile=low-latency", "-");
+            assertThat(got).content().isEqualTo("a stream");
+            asked.clear();
+            if (!Files.exists(OnAMac.APP)) for (var own : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(() -> sending().playWhatPlaysHere(Map.of()), () -> sending().showThisScreen(Map.of()))) assertThatThrownBy(own).hasMessage(OnAMac.NO_HELPER);
+            Files.delete(bin.resolve("mpv"));
+            if (OnAMac.HOMEBREWS.stream().noneMatch(h -> Files.exists(h.resolve("bin/mpv")))) assertThatThrownBy(() -> sending().hear("ear", Map.of("on", "tank"))).hasMessage("this needs mpv, which is not on this machine. hermod borrows, said for this Mac at a computer of the house, brings it");
+            assertThat(asked).isEmpty();
+        } finally {
+            System.setProperty("os.name", system);
+        }
+    }
+
+    @Test
     void into_a_file_it_is_written_as_it_comes_and_nobody_else_reads_it() throws Exception {
         var file = dir.resolve("room.ts");
         sending().see("eye", Map.of("on", "tank", "into", file.toString()));

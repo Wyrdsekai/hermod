@@ -6,7 +6,7 @@
 #
 # To take a newer one: change the number and the checksums in its fetch script (or the number in the build file),
 # run the tests that use the real program,
-#   HERMOD_TEST_NATS_SERVER=... HERMOD_TEST_RESTIC=... HERMOD_TEST_SYNCTHING=... ./gradlew test
+#   HERMOD_TEST_NATS_SERVER=... HERMOD_TEST_RESTIC=... HERMOD_TEST_SYNCTHING=... HERMOD_TEST_JAVA=... ./gradlew test
 # read what its makers say changed, and commit both together. Never by itself: a newer Syncthing once changed its
 # database and its switches, and a program that is driven by its words breaks when the words change.
 #
@@ -32,6 +32,10 @@ echo "programs that Hermod brings along (scripts/fetch-*.sh, with their checksum
 line syncthing "$(pin fetch-syncthing.sh)" "$(latest syncthing/syncthing)" "carries folders; the program also refuses to start another line than $(sed -n 's/.*static final String VERSION = "\(v[0-9.]*\)".*/\1/p' hermod-node/src/main/java/org/wyrdsekai/hermod/node/Syncthing.java)x"
 line restic "v$(pin fetch-restic.sh)" "$(latest restic/restic)" "keeps copies"
 line nats-server "$(pin fetch-nats-server.sh)" "$(latest nats-io/nats-server)" "carries messages"
+java=$(pin fetch-java.sh)
+line java "$java" "$(latest "adoptium/temurin${java%%.*}-binaries" | sed 's/^jdk-//')" "Eclipse Temurin; runs hermod itself. Only its line ${java%%.*} is looked at. A version has seven sums"
+
+line graalvm "$(pin build-native.sh)" "$(latest graalvm/graalvm-ce-builds | sed 's/^graal-//')" "makes the native program; nothing of it goes along but what is in that program. After a change: ./scripts/native-list.sh"
 
 echo "a program that the machine's own packages bring, and bring up to date:"
 tried=$(sed -n 's/^tried="\(.*\)"$/\1/p' hermod-node/src/main/dist/rooms.sh | sed 's/.* //') # the newest of the lines that it was tried with

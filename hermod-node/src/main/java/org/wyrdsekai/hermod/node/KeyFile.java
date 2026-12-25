@@ -111,7 +111,11 @@ public final class KeyFile {
                 lists.setAcl(mine);
             }
         }
-        Files.write(file, secret, StandardOpenOption.WRITE);
+        try (var out = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) {
+            var b = java.nio.ByteBuffer.wrap(secret);
+            while (b.hasRemaining()) out.write(b);
+            out.force(true); // on the disk before anything counts on it: what is put beside it, or in its place, is forced there too
+        }
     }
 
     /** The same, in the place of what is there: whole or not at all, and closed to the others at every moment. */

@@ -35,8 +35,11 @@ record LoanKeys(Path dir, Path key, Path certificate, Path other) {
     static final int DAYS = 2;
     /** One certificate of this kind has a few hundred letters. What is much longer is not one, and is not read. */
     static final int LARGEST = 4000;
-    /** The program that makes them. A test, or a machine that keeps it elsewhere, says where. */
-    static volatile Path openssl = Path.of(System.getenv().getOrDefault("HERMOD_OPENSSL", "/usr/bin/openssl"));
+    /** The program that makes them. A test, or a machine that keeps it elsewhere, says where. Null on a Mac: there it is Homebrew's, and may come later than this service. */
+    static volatile Path openssl = OnAMac.here() && System.getenv("HERMOD_OPENSSL") == null ? null : Path.of(System.getenv().getOrDefault("HERMOD_OPENSSL", "/usr/bin/openssl"));
+
+    /** That program now; null where a Mac has none that can. */
+    static Path tool() { var o = openssl; return o != null ? o : OnAMac.openssl(); }
 
     /**
      * Make the key and the certificate of one end.
@@ -46,6 +49,8 @@ record LoanKeys(Path dir, Path key, Path certificate, Path other) {
      */
     static LoanKeys make(Path under, String address) throws IOException {
         var names = address.isEmpty() ? "DNS:hermod-loan" : (Pipes.host(address).matches("[0-9.]+") ? "IP:" : "DNS:") + address;
+        var openssl = tool();
+        if (openssl == null) throw new IOException("no key could be made for the loan: the openssl that comes with socat is not here");
         Files.createDirectories(under);
         var dir = Files.createTempDirectory(under, "loan"); // for its owner only, like every temporary directory
         var made = new LoanKeys(dir, dir.resolve("own.key"), dir.resolve("own.crt"), dir.resolve("other.crt"));

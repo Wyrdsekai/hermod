@@ -1,5 +1,152 @@
 # Changelog
 
+## 0.4.0 (2026-12-25)
+
+**In short:** you can now use a USB stick or a scanner that is plugged into another computer in your home. Macs can now
+do what the other computers do: use what they lend, and lend their own speakers, screen, camera and microphone.
+Installing is simpler, because you no longer install Java first, and safer, because a failed update leaves the old
+version running.
+
+If you already use 0.3.0, read [Updating from 0.3.0](#updating-from-030) further down.
+
+### New things you can do
+
+**Use a USB stick that is plugged into another computer.** Say a stick is plugged into the computer called `north`,
+and you sit at another one. From where you sit you can now:
+
+```bash
+hermod files                     # see what is on the stick
+hermod fetch photos/beach.jpg    # copy a file from the stick to your computer
+hermod put letter.pdf            # copy a file from your computer onto the stick
+```
+
+The stick stays plugged in where it is. This also works with a USB disk, and with a memory card in a USB card
+reader. Whoever set it up decides who may read it, and who may also copy files onto it. Nobody can change or delete
+what is already on the stick this way. [USAGE.md](USAGE.md#a-usb-stick-or-a-scanner) shows how to set it up.
+
+One thing to know: while a stick is lent like this, the computer that it is plugged into does not show it on its own
+desktop, so that two people do not write to it at the same moment. If you sit at that computer and want the stick for
+yourself, type `hermod mine` there.
+
+**Scan a page on a scanner in another room.** Lay the page on the scanner, go back to your own computer, and type
+`hermod scan letter.png`. The picture of the page arrives on your computer. It scans one page at a time.
+
+**A Mac can use what other computers lend.** From a Mac you can now print on another computer's printer, play sound
+on its speakers, show a video on its screen, use a stick or a scanner as described above, and look through a camera
+or listen through a microphone that somebody gave you the use of. The commands are the same as on Linux. One thing
+does not work from a Mac: taking over a whole USB device, as `hermod use` does between Linux computers.
+
+**A Mac can lend its speakers and its screen.** Other computers can then play sound or show a video on that Mac. For
+this, and for using what others lend, a Mac needs a few free programs from Homebrew, which is a common way to install
+programs on a Mac. Hermod tells you which ones, and asks before it installs them.
+[INSTALL.md](INSTALL.md#devices-on-a-mac) has the details.
+
+**A Mac can lend its camera and its microphone.** The rules are the same as on other computers: a camera belongs to
+one person, and only that person can let somebody else use it, for a limited time. On a Mac there is more to protect
+you:
+
+- It works only while the camera's owner is logged in at that Mac.
+- While the camera or the microphone is on, a notice is on the screen. Click the notice and it is off at once.
+- macOS asks the owner once for permission, as it does for any program that wants the camera.
+
+For this you build a small helper program yourself, on a Mac.
+[INSTALL.md](INSTALL.md#the-camera-the-microphone-and-the-screen-of-a-mac) explains how.
+
+**A Mac can show its own screen, or play its own sound, on another computer** (`hermod show --this-screen`,
+`hermod play --what-plays-here`). Until now only Linux computers could do that.
+
+### Installing is simpler and safer
+
+**You no longer install Java first.** Hermod is written in a language called Java, and until now every computer
+needed Java installed before Hermod could run on it. Now Hermod brings a small copy of Java along. Only Hermod uses
+it, and it is removed again when you uninstall Hermod. You still need Java on the one computer where you build Hermod.
+[INSTALL.md](INSTALL.md#step-1-get-hermod-and-build-it) says more.
+
+**A failed update no longer leaves a computer without Hermod.** When you install a new version over an old one, the
+old one is kept until the new one is up and running. If the new one has not started within a minute, the old one is
+switched back on, and you are told so. If your connection to that computer breaks in the middle, the computer finishes
+by itself, and the next time you install you are told how it ended. This is so on Linux, on a Mac and on Windows.
+
+**If you want it: a smaller and faster Hermod for Linux.** Add `--native` when you install, as in
+`hermod install tv --native`, and you get Hermod as one single program that does not use Java at all. It does exactly
+the same things, takes about half the space on the disk, uses less memory and starts faster. It needs a Linux computer
+with an Intel or AMD processor and a system from about 2022 or newer. You can go back at any time.
+[INSTALL.md](INSTALL.md#hermod-without-a-java) says for whom it is worth it. `hermod status` now tells you which of
+the two kinds a computer has.
+
+### Fixed
+
+- **Sound or video that you sent to another computer sometimes stopped right away.** The other computer said that it
+  was ready a split second before it really was. This is fixed for everything that can be lent.
+- **When something was refused, you often were not told why.** You only saw that the connection had ended. Now you
+  are shown the reason, when both computers have this version.
+- `hermod mine` now tells you when it stopped sound or video that another computer was playing on yours.
+
+### How this version was tested
+
+**Tried on real computers:**
+
+- Installing, updating and removing Hermod on Linux, on a Mac with an Apple chip, and on Windows. This included
+  updates that were made to fail on purpose, to see that the old version comes back.
+- Updating a household from 0.3.0 to 0.4.0, also with some computers still on 0.3.0 for a while.
+- A real USB stick, and two memory cards in a card reader: copying files to them and back and checking that they
+  arrive unchanged, interrupting copies in the middle, and swapping the cards while they were lent.
+- A Mac using a stick that a Linux computer lends.
+- Showing a picture and playing a sound on a Mac from another computer.
+- The built-in camera and microphone of a MacBook, and sending its screen and its sound, with its owner sitting at it.
+- The app for Android on a real phone.
+- The smaller Hermod without Java (`--native`) on a real Linux computer.
+
+**Not tried on real hardware.** These may well work, but nobody has checked:
+
+- A real scanner. Scanning was tested only with a simulated scanner.
+- A stick that is divided into more than one part, and older Linux systems.
+- Linux on ARM processors, such as a Raspberry Pi, with the Java that Hermod brings.
+- Switching a computer off in the middle of an update.
+- The page for phones in a real phone's own browser. It was tested in a browser on a computer.
+- On a Mac:
+  - whether sound that is played on a Mac can be heard (it was tested with the Mac's sound muted), and stopping a
+    video there with the `q` or Escape key;
+  - a Mac with its firewall switched on, a Mac with more than one user account, a Mac that asks for a password after
+    it slept, and logging out while something is lent;
+  - using another computer's printer, scanner, camera, speakers or screen from a Mac (using a stick was tried);
+  - lending the camera through an installed Hermod. The camera was tried with the helper program alone.
+
+**One limit on a Mac:** if a video call starts on a Mac while its camera is lent, the camera stays lent. macOS does not
+tell Hermod about the call. The notice on the screen shows that the camera is lent. If nobody else is to see a call,
+type `hermod mine` before it.
+
+### Updating from 0.3.0
+
+Install 0.4.0 over 0.3.0: get the new source, build it, and run the same install commands as before.
+[INSTALL.md](INSTALL.md#a-newer-version) shows it. Your household, its people, what each of them may do, and
+everything that is lent stay as they are. Nothing has to be set up again.
+
+- **There is one new step when you build:** run `./scripts/fetch-java.sh` once for each kind of computer that you have
+  (Linux, Mac, Windows). It fetches the copy of Java that Hermod now brings along. If you leave it out, Hermod uses the
+  Java that is already on each computer, as before. On a Mac, though, it no longer accepts a Java that was installed
+  with Homebrew.
+- **You can update your computers one at a time.** Computers with 0.3.0 and with 0.4.0 work together in one household.
+  Only the new things, a stick and a scanner, need 0.4.0 on both computers that take part.
+
+### Technical notes
+
+For people who look after the computers, and for programmers.
+
+- Hermod now makes its own security certificates and no longer uses a tool of Java's for that. The certificates that
+  a computer already has stay.
+- On Linux, Hermod also trusts the certificate authorities that you added to the computer yourself. That helps with an
+  AI model server that has a certificate of your own making. If a certificate is the reason that a model server cannot
+  be used, Hermod says so.
+- The Java that Hermod brings gets its security fixes when you update Hermod, not with the updates of the computer's
+  own system. `hermod install <name> --runtime none` uses the computer's own Java instead, and
+  `--runtime <file>`, which names a Java to bring, now works for Linux and for a Mac as well as for Windows.
+- Windows on an ARM processor still needs a Java of its own.
+- A folder that holds Hermod and its Java runs from where it is, without being installed.
+- Two installs of the same computer at the same time are refused.
+- For programmers: [PROTOCOL.md](PROTOCOL.md) has a new section 9 about devices. The version of the protocol stays 3,
+  which is why 0.3.0 and 0.4.0 work together. A permission for a stick can say `write` as well as `use`.
+
 ## 0.3.0 (2026-12-23)
 
 Version 0.2.0 was a library: it let computers offer AI model calls to each other. Version 0.3.0 is a program that you

@@ -86,7 +86,7 @@ final class Hand implements TaskExecutor {
         var card = params.getOrDefault("card", Lending.ALL);
         if (params.containsKey("release")) {
             cards.release(card);
-            return "released; it is free again when the card has been quiet for a minute";
+            return "released. What its graphics cards do for the house begins again when they have been quiet for a minute";
         }
         long minutes;
         try { minutes = Long.parseLong(params.getOrDefault("minutes", Long.toString(Lending.MINE_LASTS.toMinutes()))); }
@@ -123,7 +123,7 @@ final class Hand implements TaskExecutor {
         }
     }
 
-    /** How the machine is: up since, load, memory, disk, cards. Sizes and numbers, no names of what runs. */
+    /** How the machine is: up since, load, memory, which kind of hermod it has, disk, cards. Sizes and numbers, no names of what runs. */
     String look() {
         var out = new StringBuilder();
         read("/proc/uptime").ifPresent(u -> out.append("up       ").append(span(Duration.ofSeconds((long) Double.parseDouble(u.split(" ")[0])))).append('\n'));
@@ -140,6 +140,7 @@ final class Hand implements TaskExecutor {
             if (os.getSystemLoadAverage() >= 0) out.append(String.format(java.util.Locale.ROOT, "load     %.2f on %d threads%n", os.getSystemLoadAverage(), os.getAvailableProcessors()));
             out.append("memory   ").append(gigabytes(os.getFreeMemorySize())).append(" unused of ").append(gigabytes(os.getTotalMemorySize())).append('\n');
         }
+        out.append("hermod   runs ").append(Kind.here().how).append('\n');
         try {
             var s = Files.getFileStore(disk);
             out.append("disk     ").append(gigabytes(s.getUsableSpace())).append(" free of ").append(gigabytes(s.getTotalSpace())).append('\n');

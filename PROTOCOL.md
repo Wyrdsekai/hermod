@@ -29,6 +29,8 @@ The parts, in order:
 - §6: the tests that a new implementation or transport must pass.
 - §7: the reference transport, JSON over NATS.
 - §8: what a phone and the machine that serves it the page say to each other over HTTPS.
+- §9: devices: how one is offered and asked for, and what is asked and answered over the connection of a loan with
+  storage and with a scanner.
 
 Where this document gives the bytes that a signature or a hash covers, it lists the fields in order, in the form that
 "Keys, ids and signed bytes" describes. Most such lists follow the words **Signed bytes**. The others are given in a
@@ -238,7 +240,7 @@ these fields.
 | `kind`, `what`, `machine`, `offer` | with `offers`: the offers that match every one of these that is given. All empty: every offer |
 | `data` | with `data`: the name of the data. Empty: all of it |
 | `group` | with `group`: the name of the group |
-| `may` | list of what they may do: `use` offers; `read` or `write` data; `read` alone, for `people`; or `manage`, and nothing else with it |
+| `may` | list of what they may do: `use` offers; `use` and `write` together, for storage that is lent as a device (§9); `read` or `write` data; `read` alone, for `people`; or `manage`, and nothing else with it |
 | `limits` | list, see "Limits" below. Empty: no limit |
 | `counted` | `each`: the limits are for each person it is for. `together`: for all of them together |
 | `when` | list of hours, see "Hours" below. Empty: always |
@@ -265,9 +267,10 @@ between machines for it, and it opens nobody's private data. Whoever may `manage
 Each grant stands by itself, and what several allow adds up. So to give one person less than the others, do not put
 them in the group that gives more.
 
-A word in `may` that a machine does not know allows nothing on that machine. A new field that narrows what is allowed
-needs a new protocol version: a machine that does not know the field would pass over it, and allow more than was
-meant.
+A word in `may` that a machine does not know allows nothing on that machine. So `write` beside `use` could be added
+without a new version: a machine that does not know it there takes the grant for one that allows the use, which for
+storage is to read it. A new field that narrows what is allowed needs a new protocol version: a machine that does not
+know the field would pass over it, and allow more than was meant.
 
 **Whom the signer read.** A grant names a person by their id, and nobody reads an id: whoever signs it read a name.
 Somebody could have shown them another person's name beside it: a phone knows of the house only what the machine with
@@ -377,7 +380,8 @@ looks like a Latin letter is that letter. A letter of any other block is itself.
   beside `PauI`;
 - names that sound alike.
 
-No such table is ever whole. That is why a camera does not rest on it: whoever confirms a person looks at the digits.
+No such table is ever whole. That is why a camera does not rest on it alone: it opens only to a person whom the house
+has confirmed, after that person's own key has answered ("Whom the house has confirmed" above).
 
 ```text letters
 0 ⁰₀
@@ -963,6 +967,8 @@ least, and 200 KB together at most. The output is a JSON object with `text`, wit
 own, as HTML in one piece), or with both. When the program will not answer, that is a failure, in its words after
 `the program says: `.
 
+`hermod.device` lends a device, gives it back, or says how it is (§9).
+
 Software that builds on Hermod may define task types of its own.
 
 ## §5 Answers and cancel messages
@@ -1357,7 +1363,7 @@ same. With nothing chosen, nothing is signed. For every record:
 
 | the change | the records | what is held to the choice |
 |---|---|---|
-| to give what is the house's | one `grant` | `owner` the house; `who` a person by id, with `called`, or a group of the house, or `everyone`, without; `on` with `kind`, `what` and `machine` by id; `may` `use` (`read` for the list); `limits`, `when`, `start`, `validForSeconds`; `noticeSeconds` 60 (0 for the list) |
+| to give what is the house's | one `grant` | `owner` the house; `who` a person by id, with `called`, or a group of the house, or `everyone`, without; `on` with `kind`, `what` and `machine` by id; `may` `use` alone (`read` for the list), so that storage given from a phone is for reading (§9); `limits`, `when`, `start`, `validForSeconds`; `noticeSeconds` 60 (0 for the list) |
 | to give a folder, this phone's model, or leave to tell somebody things | one `grant` | `owner` this person; `who` one person or program by id, with `called`; `data` `folder-` and its digits, `phone-` and 16 digits of this phone's own key, or `notices`; `may` `read` and `write`, `read`, or `write`; `limits`, `validForSeconds` |
 | to give a camera or a microphone | one `grant` | the same, with `data` as below, `may` `read`, and `when` |
 | into a group | one `membership` | the group and the person by id, with `called`; 365 days |
@@ -1521,3 +1527,136 @@ which authority to expect, by its print, and the link comes from the screen of s
 can check a certificate believes the authority with that print and no other, from the first moment. A browser cannot,
 and warns once. Under a public name, such as one of Tailscale, the page is believed as any web site is, and the link
 has no print.
+
+## §9 Devices
+
+A machine lends a device that is attached to it for a time, to one person at one other machine. This section says how a
+device is offered and asked for, and then, byte by byte, what is said over the connection of a loan with the two sorts
+that are lent by what is done with them: storage and a scanner. What goes over it with the other sorts is the stream or
+the protocol of the tool that carries them (a document, raw sound, an MPEG transport stream, `usbip`).
+
+### The offer
+
+A device is an offer of kind `service` with `what` = its **sort**, a colon, and the name that it is lent under, such as
+`printer:paper`. The name is 2 to 31 lowercase letters, digits and dashes, and begins with a letter. The sorts of this
+version:
+
+| sort | what it is |
+|---|---|
+| `usb` | a USB device, attached to the machine that borrows it as if it were plugged in there |
+| `printer`, `speakers`, `screen` | each takes a stream and does one thing with it |
+| `storage` | what is on a stick, a disk or a card, read and written by the machine that it is plugged into |
+| `scanner` | a scanner, used by the machine that it is plugged into |
+
+A camera and a microphone are devices too, and are never announced (§1, "Private data", and §8).
+
+**A sort that a machine does not know.** The announcement is believed all the same. The machine that hears it shows the
+offer by its `what`, and neither borrows it nor lets anybody give it from there; everything else that is announced with
+it is used as before. A grant that names it and was signed elsewhere is kept and passed on like any other, and counts at
+the machine that lends the device. So a new sort needs no new version of this protocol: whoever does not know it can do
+nothing with it, and the machine that lends it is always one that does. `storage` and `scanner` came with version 0.4.0
+of the reference program, and a machine with 0.3.0 does just this with them.
+
+### Who may
+
+A device takes a grant of its own: only one that names its `what` or its offer lets somebody use it, or the right to
+manage it together with a grant to use it. A grant for all that a machine offers, or for everything, does not.
+
+`use` alone, for `storage`, is to **read** it. To write to it as well, one and the same grant says `use` and `write`.
+The machine that lends the device decides this, when the loan begins and for as long as it lasts: if the grant ends, or
+says `write` no more, the loan ends.
+
+### The loan
+
+The task type is `hermod.device`, sent to the device's offer.
+
+| params | meaning |
+|---|---|
+| `open`, `certificate`, `for` | lend it: `open` is empty; `certificate` is that of the asking end, in PEM, made for this loan alone; `for` how long, in minutes, 720 at most |
+| `write` | with `open`, for `storage` only: a loan that may write. Empty. Without it the loan is for reading, whatever the grant says |
+| `close` | give it back. The answer is `{"lent": false}`; with `"back": false` in it, the loan is over but the machine has not let go of the device yet: what was written may still be on its way to it, and it should stay plugged in. For `storage`, `"unplug": true` in it says that the machine has just looked, and that nothing of it has the device mounted or open: it can be pulled out. Where neither is in the answer, or none comes, nothing is known of that. Both are said only to whoever had the device last |
+| none of these | how it is |
+
+A machine that cannot lend the device just now refuses with `this device cannot be lent now`. Where whoever asked can do
+something about it, a colon and one of three kinds of reason follow: that it is in use at that machine, that nothing is
+plugged in there or no card is in the reader, or that it is of a kind that is not lent. What the machine found is not
+said.
+
+The answer to `open` is a JSON object: `lent` (true), `sort`, `address` and `port` where the machine waits for this
+loan, `certificate`, that of its own end, `until` (milliseconds since 1970), `once` (whether one connection is all that
+it takes), and `told`, a few words of the sort. For `storage` this is `{"answers": "files1"}`, and for `scanner`
+`{"answers": "scan1"}`: which of the two conversations below is spoken. A machine that does not know the word there
+gives the device back.
+
+The asking end connects to that address with TLS 1.3. Each end lets in the certificate of the other, and no other. A
+loan takes several connections. It ends when it is given back, when its time or its grant is over, when somebody at the
+machine that lends takes it back, or when the device, or the card in it, is taken out; then the connections end. A
+machine whose system cannot tell one card from another (Linux before 5.15) does not notice a card that is exchanged
+quickly, and lends what can be taken out for reading only.
+
+### Messages
+
+Both conversations are made of messages, in both directions: a word of 1 to 16 lowercase letters, a space, a number in
+decimal without zeros in front, a line feed (one byte, 10), and then as many bytes as the number says, 65536 at most.
+For example `look 6`, a line feed, `photos`. Below, "`look` *path*" is a message with that word and those bytes, and
+where no bytes are named there are none. Texts are UTF-8. An end that hears anything else closes the connection.
+
+Whoever borrowed the device speaks first, and asks one thing after the other. The machine that lends answers each before
+the next. It may send `wait` at any time in an answer: it is still at work. An end that hears nothing for a minute,
+where an answer is due, may take the other for gone.
+
+**`no`** *why* ends an answer: it was not done. *why* is one of these words, and names no file:
+
+| *why* | |
+|---|---|
+| `missing` | there is no such thing on it; or no scanner is found |
+| `kind` | it is not a file |
+| `name` | that is no path, or a name in it is one that cannot be had there |
+| `there` | something has that name already |
+| `reading` | the loan is for reading |
+| `closed` | the file system does not let everybody at it |
+| `full`, `large` | there is not enough room; a file there cannot be so large |
+| `gone` | the device cannot be read or written any more, or what is in it is not what was in it when the loan began: a card was taken out or exchanged |
+| `changed`, `short` | the file changed while it was read; less came than was said |
+| `order`, `unknown` | this cannot follow here; there is no such message |
+| `busy`, `mode`, `resolution` *which it has* | of a scanner: it does not answer; it does not scan so; not as fine as that |
+| `failed` | anything else |
+
+### Storage (`files1`)
+
+**A path** is names with a `/` between them, 64 at most, and is empty for the top of the device. A path in which a name
+is empty, `.` or `..`, or holds a zero byte, is refused with `name`; so a path never begins or ends with `/`, and
+nothing has two paths. The machine that lends goes from folder to folder and never through a link. A size and a moment
+(seconds since 1970) are decimal numbers.
+
+- `look` *path*: what is in a folder. For each thing `folder`, `file` or `other`, each with *size* a space *moment* a
+  space *name*; the name is the bytes that the device has, to the end of the message. `other` is a link or anything else
+  that is neither, and cannot be asked for. The size counts only for a file. In no order. Then `end`.
+- `get` *path*: a file. `file` with *size* a space *moment*; `data` *bytes*, as often as it takes; `end`. If something
+  goes wrong on the way, `no` comes in place of the next `data` or of `end`. What came is the whole file only if `end`
+  came and it has the size that was said.
+- `put` *path*: a copy to the device, which will have this path. `ok`, or `no`. Then, each answered before the next:
+  - `folder` *rest*: makes a folder. `ok`.
+  - `file` *size* a space *moment* a space *rest*: `go`; then `data` *bytes*, as often as it takes, and `end`, from
+    whoever copies; `ok` once it is written on the device. If something goes wrong between `go` and `end`, `no` comes at
+    once. Whoever copies may stop sending the file, and then says `end` or closes the connection: until one of the two,
+    nothing else is answered.
+  - `done`: `ok` once the whole copy is on the device under its path.
+
+  *rest* is a path below that of `put`. It is empty for the copy itself, which is said first: it is either one `file`,
+  and nothing more follows but `done`, or a `folder`. Until `done` was answered, nothing is on the device under that
+  path. What there is of the copy is called `.hermod-`, 16 hex digits, `.part`, beside it; and it is taken away when the
+  copy ends in any other way, after a `no` or with the connection. If the device was pulled out just then, it stays
+  under that name.
+
+Nothing that is on the device is written over, renamed or deleted, and there is no message for it.
+
+### A scanner (`scan1`)
+
+- `scan` *how* a space *dpi* a space *width* a space *height*: one page. *how* is `colour` or `grey`, *dpi* the dots to
+  an inch, and the size of the page is in tenths of a millimetre, from the corner where the scanner begins. The answer
+  is `picture` with `png` a space *width* a space *height*, how much of the page is scanned, which is less where the
+  glass is smaller; `data` *bytes*, as often as it takes; `end`. If the page could not be scanned to its end, `no` comes
+  in place of `end`, and what came is no picture.
+
+A feeder, and more than one page, are not in this conversation.

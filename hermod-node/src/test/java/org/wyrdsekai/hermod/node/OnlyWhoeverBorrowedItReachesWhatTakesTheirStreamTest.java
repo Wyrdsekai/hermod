@@ -106,12 +106,12 @@ class OnlyWhoeverBorrowedItReachesWhatTakesTheirStreamTest {
     }
 
     @Test
-    void a_machine_that_is_no_linux_is_told_so_before_anything_is_asked() throws Exception {
+    void a_machine_that_is_neither_linux_nor_a_mac_is_told_so_before_anything_is_asked() throws Exception {
         var before = System.getProperty("os.name");
         try {
-            for (var other : List.of("Mac OS X", "Windows 11")) {
+            for (var other : List.of("FreeBSD", "Windows 11")) {
                 System.setProperty("os.name", other);
-                assertThatThrownBy(() -> d.desk.program.letIn.ready("kid")).as(other).hasMessage("in this version people at a Linux machine borrow devices, and this one is not");
+                assertThatThrownBy(() -> d.desk.program.letIn.ready("kid")).as(other).hasMessage("in this version people at a Linux machine or a Mac borrow devices, and this one is neither");
             }
         } finally {
             System.setProperty("os.name", before);

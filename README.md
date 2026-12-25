@@ -24,8 +24,9 @@ message program that one of them runs.
 - **Give somebody a space of their own** on a computer to run their programs in, walled off from everything else
   there. This is called a *room*.
 - **Use what is attached to another computer.** Print on the printer in the study, play a film on the screen in the
-  living room, or use something that is plugged into a USB port elsewhere. Each device is lent by name to the people
-  you choose, and whoever sits at that computer can take it back at any moment.
+  living room, copy files from a USB stick that is plugged in upstairs, scan a page on the scanner in the next room.
+  Each device is lent by name to the people you choose, and whoever sits at that computer can take it back at any
+  moment.
 - **Let somebody see through your camera, or listen through your microphone, for a while.** A camera or a
   microphone belongs to one person, and only that person can give it: to one person, for ten minutes or for a time
   they set. Nobody else is told that it exists, and whoever sits at that computer is told while it is on and can
@@ -41,6 +42,7 @@ message program that one of them runs.
 
    ```bash
    ./scripts/fetch-nats-server.sh amd64    # once: fetches the message program
+   ./scripts/fetch-java.sh linux-amd64     # once for each kind of computer: the Java that Hermod runs on
    ./gradlew installDist                   # builds Hermod
    hermod-node/build/install/hermod-node/bin/hermod install --here
    hermod house create                     # makes your household; asks for a name, a passphrase and a PIN
@@ -64,8 +66,10 @@ message program that one of them runs.
 | **person** | Somebody in the house. Each person has their own key, so Hermod always knows who is asking. |
 | **program** | A script or an AI agent that takes part in the house under a name of its own. |
 | **lend** | A machine lends something when it makes it available to the others: a graphics card, a model, disk space, a device. |
-| **device** | Something attached to a machine that it can lend: a printer, its speakers, its screen, or what is plugged into a USB port. A camera or a microphone is lent too, but as one person's own. |
+| **device** | Something attached to a machine that it can lend: a printer, a scanner, its speakers, its screen, the files on a USB stick, or another thing that is plugged into a USB port. A camera or a microphone is lent too, but as one person's own. |
+| **loan** | The time for which somebody has a device that a machine lends. It ends when they give it back, when its time is over, or when whoever is at that machine takes it back. |
 | **digits** | Sixteen characters that stand for a person's key, shown by `hermod people`. They are for saying whom you mean where a name is not enough. Nobody has to compare them. |
+| **"mine"** | What you say to keep a machine for yourself for a while, with `hermod mine` or on the page. It keeps the graphics card free of new work from others. Said at a machine that lends devices, it takes those back at once. |
 | **confirm** | The house itself says who a person is, once, with its passphrase, after that person's own phone or computer has answered a code on the screen. Only a confirmed person can be given a camera or a microphone. |
 | **room** | A small, separate Linux system on one of your machines, for one person to run their own programs in. It has its own share of processors, memory and disk, and it reaches the internet but nothing else in your home. A machine that offers these "gives rooms". |
 | **permission** | A record that says who may use what, how much, at which hours and until when. In commands and in the other documents it is called a *grant*. |
@@ -110,7 +114,7 @@ message program that one of them runs.
 
 ## For developers
 
-Hermod is written in Java (version 21 or later), with a library for phones in Kotlin.
+Hermod is written in Java, with a library for phones in Kotlin.
 
 | Part | What it is |
 |---|---|
@@ -123,8 +127,8 @@ Hermod is written in Java (version 21 or later), with a library for phones in Ko
 
 ```kotlin
 dependencies {
-    implementation("org.wyrdsekai:hermod-core:0.3.0")   // the rules only
-    implementation("org.wyrdsekai:hermod-nats:0.3.0")   // and the messages over NATS
+    implementation("org.wyrdsekai:hermod-core:0.4.0")   // the rules only
+    implementation("org.wyrdsekai:hermod-nats:0.4.0")   // and the messages over NATS
 }
 ```
 
@@ -205,8 +209,22 @@ If a machine refuses, the next one is asked.
 
 ## Requirements
 
-Java 21 or later on every machine. Linux (with systemd), macOS or Windows. One Linux or Windows machine runs the
-message program.
+- **The machines** run Linux (with systemd), macOS or Windows. One of them, with Linux or Windows, runs the message
+  program.
+- **The computer that you install from** runs Linux, and needs a Java development kit (JDK), version 21 or later, to
+  build Hermod.
+- **The others need no Java.** Hermod brings its own along, for itself alone. Only Windows on an ARM processor needs a
+  Java of its own. On many Linux machines Hermod can also run as one program without any Java, if you [ask for
+  it](INSTALL.md#hermod-without-a-java).
+- **Devices** are lent and used as this table says. Rooms are given by machines with Debian or Ubuntu Linux.
+
+| | Linux | a Mac | Windows |
+|---|---|---|---|
+| lends its speakers, its screen, a camera, a microphone | yes | yes | no |
+| lends a printer, a USB stick, a scanner, another USB device | yes | no | no |
+| uses what others lend | yes | yes, but no USB device as a whole | no |
+
+Whoever uses `hermod-core` or `hermod-nats` as a library needs Java 21 or later.
 
 ## License
 

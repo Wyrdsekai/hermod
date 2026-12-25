@@ -235,7 +235,7 @@ class TheHelperForDevicesLendsOnlyWhatWasNamedAndNeverWhatTheMachineNeedsTest {
         for (var no : List.of(List.of("Reader", "usb", "1234:0204"), List.of("r", "usb", "1234:0204"), List.of("rooms", "usb", "1234:0204"), List.of("../x", "usb", "1234:0204"))) {
             assertThat(m.root(("add " + String.join(" ", no)).split(" ")).last()).as(no.get(0)).startsWith("hermod: a device's name is a small word");
         }
-        assertThat(m.root("add", "reader", "printer", "1234:0204").last()).isEqualTo("hermod: root lends USB devices, speakers, a screen, a camera and a microphone here, and nothing else");
+        assertThat(m.root("add", "reader", "printer", "1234:0204").last()).isEqualTo("hermod: root lends USB devices, speakers, a screen, a camera, a microphone, storage and a scanner here, and nothing else");
         assertThat(m.root("add", "reader", "usb", "1234:02041").last()).startsWith("hermod: a USB device is found by its maker and product");
         try (var none = Files.list(m.list)) { assertThat(none).as("no name is written down").allMatch(f -> f.getFileName().toString().startsWith(".")); }
 

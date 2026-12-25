@@ -74,8 +74,9 @@ final class DevicesRig implements AutoCloseable {
         // The first program is in the machine's own network; whoever runs the helper may be in another.
         Files.createSymbolicLink(Files.createDirectories(proc.resolve("1/ns")).resolve("net"), Path.of("net:[4026531840]"));
         Files.createSymbolicLink(Files.createDirectories(proc.resolve("self/ns")).resolve("net"), Path.of("net:[4026539999]"));
+        Files.writeString(proc.resolve("1/mountinfo"), "22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n");
         for (var d : List.of("tmp", "var/tmp", "dev/mqueue")) Files.createDirectories(proc.resolve("1/root").resolve(d));
-        for (var s : List.of("devices.sh", "carry.sh")) Files.copy(SCRIPT.resolveSibling(s), Files.createDirectories(dir.resolve("scripts")).resolve(s));
+        for (var s : List.of("devices.sh", "carry.sh", "lent.pl")) Files.copy(SCRIPT.resolveSibling(s), Files.createDirectories(dir.resolve("scripts")).resolve(s));
         Files.writeString(proc.resolve("self/mountinfo"), "22 1 0:21 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n");
         Files.writeString(proc.resolve("swaps"), "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n");
         Files.writeString(proc.resolve("net/route"), "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n");
@@ -198,13 +199,23 @@ final class DevicesRig implements AutoCloseable {
                 case "$last" in user@*) cat "$DIR/manager" 2>/dev/null || echo active; exit 0 ;; esac
                 [ -z "$at" ] || [ ! -e "$DIR/unit-says" ] || { cat "$DIR/unit-says"; exit 1; }
                 if [ -e "$DIR/active/$at$last" ]; then s=active; else s=inactive; fi
+                case "$last" in hermod-files-*.service) [ $s = inactive ] || [ ! -e "$DIR/ending" ] || s=deactivating ;; esac
                 case "$*" in *--quiet*) ;; *) echo $s ;; esac
                 [ $s = active ] ;;
               stop)
+                waits=yes; case "$2" in --no-block) waits=; shift ;; esac
+                # What works with a stick is told to end, and is deleting what is left of a copy: whoever asks waits, unless they said not to.
+                case "$2" in hermod-files-*)
+                  [ ! -e "$HERMOD_SYS/class/block/sda/device/state" ] || echo "ended while the disk is $(cat "$HERMOD_SYS/class/block/sda/device/state")" >> "$RAN"
+                  rm -f "$DIR/ending"
+                  if [ -e "$DIR/sweeps" ]; then : > "$DIR/ending"; [ -z "$waits" ] || exec sleep 30; exit 0; fi ;;
+                esac
                 case "$2" in hermod-see-*|hermod-hear-*) [ ! -e "$DIR/will-not-stop" ] || exit 1 ;; esac
                 [ -z "$at" ] || [ ! -e "$DIR/hangs-stop" ] || exec sleep 30
                 [ -z "$at" ] || [ ! -e "$DIR/plays-on" ] || exit 1
+                case "$2" in hermod-files-*|hermod-scan-*) [ ! -e "$DIR/will-not-stop" ] || exit 1 ;; esac
                 rm -f "$DIR/active/$at$2"
+                [ $# -lt 3 ] || rm -f "$DIR/active/$3" # a socket and what it starts, together
                 # What came with that unit goes with it: its connection was what carried it.
                 for b in $(cat "$DIR/came-with/$2" 2>/dev/null); do
                   [ -d VHCI/usb7/$b ] || continue
@@ -262,6 +273,26 @@ final class DevicesRig implements AutoCloseable {
                 for a; do case "$a" in UNIX-LISTEN:*) in=${a#UNIX-LISTEN:}; in=${in%%,*} ;; esac; done
                 echo "the folder is $(stat -c %a "${in%/*}")" >> "$RAN"
                 [ -e "$DIR/no-socket" ] || { ln "$DIR/a-socket" "$in" && chmod 660 "$in"; } ;;
+              # What is mounted for storage, and mounted no more: as the first program of the machine sees it.
+              hermod-mount-*) rm -f "$DIR/active/$unit.service"
+                [ ! -e "$DIR/mount-fails" ] || exit 32
+                for last; do :; done
+                echo "99 1 8:17 / $last rw - vfat /dev/x rw" >> "$HERMOD_PROC/1/mountinfo"
+                [ ! -e "$DIR/pulled-meanwhile" ] || echo 99 > "$HERMOD_SYS/bus/usb/devices/3-3.5/devnum"
+                [ ! -e "$DIR/exchanged-meanwhile" ] || echo 99 > "$HERMOD_SYS/class/block/sda/diskseq"
+                [ ! -e "$DIR/opened-meanwhile" ] || echo "98 1 8:17 / /media/kim/STICK rw - vfat /dev/x rw" >> "$HERMOD_PROC/1/mountinfo"
+                [ ! -e "$DIR/rule-while-mounted" ] || { cat "$DIR"/rules-now/* 2>/dev/null; [ ! -e "$DIR/hidden" ] || echo hidden; } > "$DIR/rule-while-mounted" ;;
+              hermod-umount-*) rm -f "$DIR/active/$unit.service"
+                [ ! -e "$HERMOD_SYS/class/block/sda/device/state" ] || echo "unmounted while the disk is $(cat "$HERMOD_SYS/class/block/sda/device/state")" >> "$RAN"
+                [ ! -e "$DIR/umount-fails" ] || exit 32
+                for last; do :; done
+                grep -v " $last " "$HERMOD_PROC/1/mountinfo" > "$DIR/mountinfo.new"; cat "$DIR/mountinfo.new" > "$HERMOD_PROC/1/mountinfo" ;;
+              # What works with storage or a scanner: the system makes the socket, and starts the unit when somebody comes.
+              hermod-files-*|hermod-scan-*)
+                [ ! -e "$DIR/sender-fails" ] || { rm -f "$DIR/active/$unit.service"; exit 1; }
+                : > "$DIR/active/$unit.socket"
+                for a; do case "$a" in --socket-property=ListenStream=*) in=${a#*=ListenStream=} ;; esac; done
+                [ -e "$DIR/no-socket" ] || ln "$DIR/a-socket" "$in" ;;
               hermod-usb-take-*)
                 cat VHCI/usb7/authorized_default VHCI/usb8/authorized_default | tr '\\n' ' ' >> "$DIR/held-when-attached"
                 echo >> "$DIR/held-when-attached"
@@ -328,6 +359,11 @@ final class DevicesRig implements AutoCloseable {
             for last; do :; done
             cat "$DIR/blkid/${last##*/}" 2>/dev/null || exit 2
             """);
+        // blockdev: what the kernel remembers of a disk goes. How the disk is then, and whether a loan's rule could still stop it.
+        stand("blockdev", """
+            for last; do :; done
+            echo "blockdev $1 ${last##*/} while it is $(cat "$HERMOD_SYS/class/block/sda/device/state" 2>/dev/null)$(ls "$DIR"/rules-now/00-* >/dev/null 2>&1 && echo ' and has a rule')" >> "$RAN"
+            """);
         // Who is logged in at the machine, as the test says: one file for each session, as loginctl shows it.
         stand("loginctl", """
             [ ! -e "$DIR/hangs-loginctl" ] || exec sleep 30
@@ -349,8 +385,11 @@ final class DevicesRig implements AutoCloseable {
         stand("perl", "for last; do :; done\n[ ! -e \"$DIR/perl-fails\" ] || exit 1\ncat \"$DIR/drawn/${last##*/}\" 2>/dev/null || printf 0\n");
         stand("stat", "cat \"$DIR/owner\" 2>/dev/null || echo 1000\n");
         stand("notify-send", "echo \"notify-send ran: $*\" >> \"$RAN\"\n[ -e \"$DIR/old-notices\" ] || echo '  -p, --print-id'\n");
-        for (var there : List.of("lp", "pw-cat", "mpv", "setfacl", "ffmpeg", "arecord")) stand(there, "echo \"" + there + " ran: $*\" >> \"$RAN\"\nexit 1\n");
-        stand("udevadm", "echo \"udevadm $*\" >> \"$RAN\"\ncase \"$1\" in info)\n"
+        for (var there : List.of("lp", "pw-cat", "mpv", "setfacl", "ffmpeg", "arecord", "scanimage")) stand(there, "echo \"" + there + " ran: $*\" >> \"$RAN\"\nexit 1\n");
+        // udev: what it says of a disk is what the rules said when it was looked at last, and not what they say now.
+        stand("udevadm", "echo \"udevadm $*\" >> \"$RAN\"\ncase \"$1\" in trigger)\n"
+            + "  rm -f \"$DIR/hidden\"; [ -e \"$DIR/udev-is-deaf\" ] || [ ! -e \"$HERMOD_RULES/90-hermod-storage.rules\" ] || for t in $(sed -n 's/.*TEST!=\"\\([^\"]*\\)\".*/\\1/p' \"$HERMOD_RULES/90-hermod-storage.rules\"); do [ -e \"$t\" ] || : > \"$DIR/hidden\"; done ;; info)\n"
+            + "  case \"$4\" in */class/block/*) [ ! -e \"$DIR/hidden\" ] || echo UDISKS_IGNORE=1; exit 0 ;; esac\n"
             + "  if [ -e \"$DIR/late-answers\" ]; then n=$(cat \"$DIR/late-answers\"); if [ \"${n:-0}\" -le 1 ]; then rm -f \"$DIR/late-answers\"; else echo $((n - 1)) > \"$DIR/late-answers\"; fi; exit 1; fi\n"
             + "  cat \"$DIR/v4l/${4##*/}\" 2>/dev/null ;; esac\n");
     }
@@ -370,6 +409,8 @@ final class DevicesRig implements AutoCloseable {
         env.put("HERMOD_KERNEL", kernel);
         env.put("HERMOD_MODULES", modules.toString());
         env.put("HERMOD_RULES", rules.toString());
+        env.put("HERMOD_RULES_NOW", rulesNow().toString());
+        env.put("HERMOD_UDEV_HEARS", dir.resolve("udev-hears").toString());
         env.put("HERMOD_VHCI_STATE", vhciState.toString());
         env.put("HERMOD_SEATS", seats.toString());
         env.put("HERMOD_DEV", dir.resolve("dev").toString());
@@ -380,8 +421,12 @@ final class DevicesRig implements AutoCloseable {
         env.put("HERMOD_SCRIPTS", dir.resolve("scripts").toString());
         env.put("HERMOD_WAITS_FOR_TURN", "1");
         env.put("HERMOD_CARRY", "/opt/hermod/carry.sh");
+        env.put("HERMOD_LENT", "/opt/hermod/lent.pl");
+        env.put("HERMOD_MOUNT", "/usr/bin/mount");
+        env.put("HERMOD_UMOUNT", "/usr/bin/umount");
+        env.put("HERMOD_SCANIMAGE", bin.resolve("scanimage").toString());
         env.put("HERMOD_PATIENCE", Integer.toString(patience));
-        for (var p : List.of("usbip", "usbipd", "modprobe", "systemctl", "systemd-run", "unshare", "setpriv", "ip", "socat", "openssl", "apt-get", "dpkg-query", "blkid", "udevadm", "loginctl", "chown", "stat", "lp", "pw-cat", "mpv", "setfacl", "ffmpeg", "arecord", "notify-send", "perl")) {
+        for (var p : List.of("usbip", "usbipd", "modprobe", "systemctl", "systemd-run", "unshare", "setpriv", "ip", "socat", "openssl", "apt-get", "dpkg-query", "blkid", "blockdev", "udevadm", "loginctl", "chown", "stat", "lp", "pw-cat", "mpv", "setfacl", "ffmpeg", "arecord", "notify-send", "perl")) {
             env.put("HERMOD_" + p.toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace("APT_GET", "APT").replace("PW_CAT", "PWCAT"), bin.resolve(p).toString());
         }
         env.put("RAN", ran.toString());
@@ -555,16 +600,81 @@ final class DevicesRig implements AutoCloseable {
     void disk(String bus, String name, int partitions) throws IOException {
         var block = Files.createDirectories(device(bus).resolve(bus + ":1.0/host6/target6:0:0/6:0:0:0/block").resolve(name));
         Files.writeString(block.resolve("dev"), "8:16\n");
+        Files.writeString(block.resolve("size"), "125000\n");
         Files.createDirectories(block.resolve("holders"));
+        Files.writeString(Files.createDirectories(block.resolve("device")).resolve("state"), "running\n");
         Files.createSymbolicLink(sys.resolve("class/block").resolve(name), block);
         for (int i = 1; i <= partitions; i++) {
             var p = Files.createDirectories(block.resolve(name + i));
             Files.writeString(p.resolve("dev"), "8:" + (16 + i) + "\n");
             Files.writeString(p.resolve("partition"), i + "\n");
+            Files.writeString(p.resolve("size"), "124000\n");
             Files.createDirectories(p.resolve("holders"));
             Files.createSymbolicLink(sys.resolve("class/block").resolve(name + i), p);
         }
     }
+
+    /** Which plugging-in of a device this is, on which bus, and its serial number; and the version of USB of that bus. */
+    void plugged(String bus, String serial, int number) throws IOException {
+        var d = device(bus);
+        Files.writeString(d.resolve("busnum"), bus.substring(0, bus.indexOf('-')) + "\n");
+        Files.writeString(d.resolve("devnum"), number + "\n");
+        if (!serial.isEmpty()) Files.writeString(d.resolve("serial"), serial + "\n");
+        Files.writeString(sys.resolve("devices/pci0000:00/0000:00:14.0/usb" + bus.substring(0, bus.indexOf('-'))).resolve("version"), " 2.00\n");
+    }
+
+    /** This machine has udev, as every one with a desktop; the others have nothing that opens sticks. */
+    void hasUdev() throws IOException {
+        var s = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        s.bind(UnixDomainSocketAddress.of(dir.resolve("udev-hears")));
+        sockets.add(s);
+    }
+
+    /** Whether the desktop here is kept from the storage that is lent, as udev says it. */
+    boolean isHidden() { return Files.exists(dir.resolve("hidden")); }
+
+    /** A disk in another slot of the reader that has sda: the same device, and a number more at the end of its place. */
+    void slot(String bus, int slot, String name) throws IOException {
+        var block = Files.createDirectories(device(bus).resolve(bus + ":1.0/host6/target6:0:0/6:0:0:" + (slot - 1) + "/block").resolve(name));
+        Files.writeString(block.resolve("dev"), "8:" + slot * 32 + "\n");
+        Files.writeString(block.resolve("size"), "60000000\n");
+        Files.createDirectories(block.resolve("holders"));
+        Files.createSymbolicLink(sys.resolve("class/block").resolve(name), block);
+    }
+
+    /** The rules of udev that are gone with the next start of the machine. */
+    Path rulesNow() { return dir.resolve("rules-now"); }
+
+    /** What is in a disk: the number that the kernel gives to each card, or other medium, and its size in sectors, 0 where there is none; and that it can be taken out. */
+    void medium(String disk, String number, int size) throws IOException {
+        var d = sys.resolve("class/block").resolve(disk);
+        if (number == null) Files.deleteIfExists(d.resolve("diskseq")); else Files.writeString(d.resolve("diskseq"), number + "\n");
+        Files.writeString(d.resolve("size"), size + "\n");
+        Files.writeString(d.resolve("removable"), "1\n");
+    }
+
+    /**
+     * Another card is in sda, or none: the kernel says so, and udev does what the rules of a loan say, as the real ones do it. What udev
+     * writes by itself (ATTR) has no end of line; and the kernel takes the word for the state of a disk only with one.
+     */
+    void exchanged(String number, int size) throws Exception {
+        medium("sda", number, size);
+        var state = sys.resolve("class/block/sda/device/state");
+        var before = Files.readString(state);
+        try (var all = Files.list(rulesNow())) {
+            for (var f : all.sorted().toList()) for (var l : Files.readAllLines(f)) {
+                if (!l.contains("ENV{DISK_MEDIA_CHANGE}==\"1\"")) continue;
+                var runs = java.util.regex.Pattern.compile("(?:PROGRAM==|RUN\\+=)\"/bin/sh -c '([^']*)'\"").matcher(l);
+                var writes = java.util.regex.Pattern.compile("ATTR\\{device/state}=\"([a-z]*)\"").matcher(l);
+                if (runs.find()) assertThat(new ProcessBuilder("/bin/sh", "-c", runs.group(1)).start().waitFor()).isZero();
+                if (writes.find()) Files.writeString(state, writes.group(1));
+            }
+        }
+        if (!List.of("running\n", "offline\n").contains(Files.readString(state))) Files.writeString(state, before);
+    }
+
+    /** It is pulled out. */
+    void unplug(String bus) throws IOException { Files.delete(sys.resolve("bus/usb/devices").resolve(bus)); }
 
     /** A network card in a device: an interface of that name, whose device is the device's first interface. */
     void networkCard(String bus, String name) throws IOException {
@@ -673,7 +783,7 @@ final class DevicesRig implements AutoCloseable {
 
     /** What setup writes down when a trial of the closing off passed on this machine as it is. */
     void tried(String sort) throws Exception {
-        var p = new ProcessBuilder("/bin/sh", "-c", "cat devices.sh carry.sh | cksum").directory(dir.resolve("scripts").toFile()).start();
+        var p = new ProcessBuilder("/bin/sh", "-c", "cat devices.sh carry.sh lent.pl | cksum").directory(dir.resolve("scripts").toFile()).start();
         p.getOutputStream().close();
         found(sort, kernel + ", 255.4-1ubuntu8, " + Ends.said(p, 10).strip());
     }

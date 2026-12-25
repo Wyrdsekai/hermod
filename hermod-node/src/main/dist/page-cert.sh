@@ -8,6 +8,8 @@
 # root's alone, and from there they are put into the service's folder by the service's own account, each into a new
 # file of its own that then takes the place of the old one: whatever link the service put there leads only where it
 # could write anyway.
+# On a Mac sudo keeps the PATH of whoever typed it, and on it can be folders that are not root's.
+[ "$(/usr/bin/uname -s 2>/dev/null)" != Darwin ] || { PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; }
 set -eu
 no() { echo "hermod: $*" >&2; exit 1; }
 # For a test, the machine's files can be a made-up tree and the service's account another, where this runs as a pretend

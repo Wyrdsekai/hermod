@@ -22,6 +22,9 @@ class AWindowsMachineIsToldInItsOwnWordsTest {
     private final List<String> said = new ArrayList<>();
     private boolean syncthingThere = true;
 
+    /** So often this computer has not heard yet that the other one serves the page, before it has. */
+    private int hearsAfter;
+
     private Install at(boolean windows) {
         return new Install((command, in) -> {
             ran.add(command);
@@ -40,6 +43,7 @@ class AWindowsMachineIsToldInItsOwnWordsTest {
             if (command.contains("page-cert.sh")) return "";
             throw new IOException("nobody expected: " + command);
         }, (what, args) -> {
+            if (what.equals("page-heard")) return LocalSocket.JSON.createObjectNode().put("since", 7).put("heard", args.get("since").equals("7") && --hearsAfter < 0);
             if (!what.equals("carriers")) throw new IOException("nobody to ask for " + what);
             var o = LocalSocket.JSON.createObjectNode();
             o.putArray("carriers").addObject().put("name", "box").put("here", false).put("at", "10.0.0.9:4222").put("host", "box");
@@ -109,6 +113,21 @@ class AWindowsMachineIsToldInItsOwnWordsTest {
         assertThatThrownBy(() -> at(true).page("box", new HashMap<>(Map.of("tailscale", "yes")))).hasMessageContaining("--tailscale is for a Linux machine");
     }
 
+    /** The machine with the page begins anew for it. Where it carries the messages, this computer lost its connection, and 'hermod phone add' would find no page. */
+    @Test
+    void phone_add_is_named_only_once_this_computer_has_heard_of_the_page() throws Exception {
+        Install.pageSteps = 1;
+        try {
+            hearsAfter = 5;
+            at(false).page("box", new HashMap<>());
+            assertThat(hearsAfter).as("it was asked until it had").isEqualTo(-1);
+            assertThat(said).last().isEqualTo("the page for phones is at https://10.0.0.9:4243. Now: hermod phone add");
+            hearsAfter = 1000;
+            at(false).page("box", new HashMap<>());
+            assertThat(said).last().isEqualTo("the page for phones is at https://10.0.0.9:4243. This computer has not heard of it from there yet. In a minute: hermod phone add");
+        } finally { Install.pageSteps = 300; }
+    }
+
     @Test
     void a_linux_machine_is_told_as_before() throws Exception {
         at(false).space("box", new HashMap<>(Map.of("in", "/mnt/pool", "up-to", "2G")));
@@ -117,6 +136,12 @@ class AWindowsMachineIsToldInItsOwnWordsTest {
         ran.clear();
         at(false).page("box", new HashMap<>());
         assertThat(ran).contains("sudo -n sh /opt/hermod/firewall.sh page 4243 10.0.0.9");
+    }
+
+    /** The PowerShell that every Windows has, 5.1, reads such a file in the code page of the machine and not as UTF-8: a letter of another kind is something else there, a quotation mark for example. */
+    @Test
+    void its_scripts_are_written_in_plain_letters() throws Exception {
+        for (var part : Install.FOR_WINDOWS) for (var line : java.nio.file.Files.readAllLines(java.nio.file.Path.of("src/main/dist", part))) assertThat(line).as(part).matches("\\p{ASCII}*");
     }
 
     /** One that an earlier run left behind would go on with what it was last told, and hold the port for devices. */

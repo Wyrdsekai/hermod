@@ -5,7 +5,7 @@
 # where whoever runs it said that it lends or borrows devices.
 #
 # Whoever runs the machine, as root ('hermod lend' and 'hermod borrows' run these over SSH):
-#   devices.sh setup lend [usb|printer|speakers|screen|camera|microphone]
+#   devices.sh setup lend [usb|printer|speakers|screen|camera|microphone|storage|scanner]
 #                                              that this machine lends devices, and what such a device
 #                                              needs: a USB device unless something else was said. For a printer
 #                                              nothing is done as root when it is lent, so what it needs is brought, and
@@ -16,7 +16,8 @@
 #                                              bring socat, openssl and usbip from the machine's own archive where they are
 #                                              missing; for what is no USB device, in the place of usbip, cups-client,
 #                                              pipewire-bin or mpv; for a camera ffmpeg, for a microphone alsa-utils, and
-#                                              for both libnotify-bin. It loads no part of the kernel and starts nothing yet.
+#                                              for both libnotify-bin; for a scanner sane-utils, and for storage nothing. It
+#                                              loads no part of the kernel and starts nothing yet.
 #   devices.sh add <name> usb <maker:product> [any]   that this device may be lent, under that name; with 'any' also
 #                                              when it is of a kind that is lent only when whoever runs the machine says so
 #   devices.sh add <name> speakers, or screen  that this machine's sound, or its screen with its sound, may be lent
@@ -29,9 +30,19 @@
 #                                              product, and its serial number if it says one; only what fits in all of
 #                                              that is it -> ok, and what was written.
 #                                              Whose either is, is not here: the service knows it
+#   devices.sh add <name> storage <maker:product> [any] [slot <number>] [part <number>]   that what is on the stick, the disk or the card in a reader that is
+#                                              plugged in here now may be lent: seen, copied from and, where a loan
+#                                              says so, copied to; with 'any' also where its file system is not one of those
+#                                              that sticks and cards have. Where more than one part of it holds files, which is
+#                                              meant is said by the slot of the reader, the part of the disk, or both: the
+#                                              refusal lists them. While it is on the list, the desktop here does not
+#                                              show it, but between work-show and work-hide
+#                                              -> ok, what was written, and 'used' where it is in use now
+#   devices.sh add <name> scanner <maker:product>         and a scanner that is plugged in here now. Both are written down as
+#                                              a camera is: by place, maker, product and serial number -> ok, and that
 #   devices.sh undo <name>                     as it was before the last add of a camera or a microphone under that name
-#   devices.sh try                             whether what sends from a camera or a microphone that this machine lends can still
-#                                              be closed off, tried now where Hermod, the kernel or systemd is another than
+#   devices.sh try                             whether what sends from a camera or a microphone, or works with storage or a
+#                                              scanner, that this machine lends can still be closed off, tried now where Hermod, the kernel or systemd is another than
 #                                              when it was tried last; else that is done at the next loan -> ok
 #   devices.sh drop <name>                     no more
 #   devices.sh remove                          everything that this made, and exactly the packages that came with it
@@ -54,6 +65,20 @@
 #                                              cannot be, it is not lent
 #                                              -> that socket, which root and the service reach
 #   sense-back <name>                          and ended again -> ok
+#   work-lend <name> <what it is> <ro|rw>      the storage or the scanner of that name: storage is mounted where nobody of this
+#                                              machine sees it, for reading only (ro) or for writing too (rw), and what
+#                                              answers whoever borrowed it is started as a unit of the system that has
+#                                              this one thing and nothing else, and waits at a socket
+#                                              -> that socket, which root and the service reach, the device's bus id, which
+#                                              plugging-in of it this is; and of storage the disk and the number of what is in
+#                                              it, which is another with each card, or - - where there is none
+#   work-back <name>                           and ended again: all that was written is on it, and it is mounted for the loan
+#                                              no more -> ok
+#   work-free <name>                           whether the storage of that name can be pulled out: that nobody has it, from
+#                                              here or at this machine, is looked at now -> free, used, lent or gone
+#   work-show <name>                           the same, and from now on the desktop of this machine shows it: whoever is
+#                                              here said that this machine is theirs for now
+#   work-hide <name>                           and no more, once nobody here has it open -> ok, or used
 # What lends only where this machine was set up to lend, what takes only where it was set up to borrow; and 'any' only
 # where that was said there too. A refusal is one line: "hermod: " and why.
 #
@@ -67,6 +92,15 @@
 # and lends it whenever the service asks. What it does see to by itself, and does not leave to the service: that whoever is
 # logged in at the machine is told, or it is not lent; that whoever comes later is told, by a unit of root's that looks
 # every minute; and a line in the system's log at the beginning and at the end.
+#
+# What is on a stick is read and written by a program (lent.pl) that sees nothing of this machine but the programs of the
+# system and that one stick, under an account that exists only while it runs; so a path that a borrower names cannot lead
+# to anything else, whatever it says. Whether a loan may write is the service's to say: it knows who was given what. The
+# stick is not in use here by anybody else while it is lent, and not lent while it is: not mounted, not open, not lent as
+# the USB device that it is. The kernel of this machine reads its file system, as when somebody plugs it in by hand; so only
+# file systems that sticks and cards have are read without more (FAT and exFAT: what they are sold with, and the
+# only ones that nearly every camera, telephone and computer writes; each has a small driver in the kernel, no journal that is
+# written to by looking, and no owners of files). Any other only where root said so for that device.
 #
 # Names and numbers only. Nothing of a request is run, and nothing that a request says reaches a command but what
 # matched a strict pattern first. Which device a name is, root alone writes down. One request at a time, and none for
@@ -124,11 +158,15 @@ lib=${HERMOD_LIB:-/var/lib/hermod}
 run=${HERMOD_RUN:-/run/hermod-devices}
 units=${HERMOD_UNITS:-/etc/systemd/system}
 rules=${HERMOD_RULES:-/etc/udev/rules.d}
+rules_now=${HERMOD_RULES_NOW:-/run/udev/rules.d} # those that are gone with the next start
+udev_hears=${HERMOD_UDEV_HEARS:-/run/udev/control} # where udev itself listens, on a machine that has it
+shown=$run/own/shown # the storage on the list that whoever is at this machine has now, a file for each: until the next start, or until it is hidden again
 socket=${HERMOD_SOCKET:-/run/hermod-devices.sock}
 # Where the sockets are at which speakers and a screen wait for what they play and show. Not in $run: whoever is logged
 # in has to come as far as the folder of the loan, and $run is not theirs to enter.
 seats=${HERMOD_SEATS:-/run/hermod-seats}
 carry=${HERMOD_CARRY:-/opt/hermod/carry.sh}
+lent=${HERMOD_LENT:-/opt/hermod/lent.pl}
 systemd=${HERMOD_SYSTEMD:-/run/systemd/system}
 # Where usbip writes down, at the borrowing machine, what it attached: the only place that what carries a borrowed
 # device writes to, besides the kernel's own files.
@@ -153,6 +191,7 @@ socat=${HERMOD_SOCAT:-/usr/bin/socat}
 openssl=${HERMOD_OPENSSL:-/usr/bin/openssl}
 blkid=${HERMOD_BLKID:-$(tool blkid)}
 udevadm=${HERMOD_UDEVADM:-$(tool udevadm)}
+blockdev=${HERMOD_BLOCKDEV:-$(tool blockdev)}
 loginctl=${HERMOD_LOGINCTL:-/usr/bin/loginctl}
 chown=${HERMOD_CHOWN:-/usr/bin/chown}
 stat=${HERMOD_STAT:-/usr/bin/stat}
@@ -163,6 +202,10 @@ ffmpeg=${HERMOD_FFMPEG:-/usr/bin/ffmpeg}
 arecord=${HERMOD_ARECORD:-/usr/bin/arecord}
 notify_send=${HERMOD_NOTIFY_SEND:-/usr/bin/notify-send}
 perl=${HERMOD_PERL:-/usr/bin/perl}
+scanimage=${HERMOD_SCANIMAGE:-/usr/bin/scanimage}
+mount=${HERMOD_MOUNT:-/usr/bin/mount}
+umount=${HERMOD_UMOUNT:-/usr/bin/umount}
+sane=${HERMOD_SANE:-/etc/sane.d}
 dev=${HERMOD_DEV:-/dev}
 self=${HERMOD_SELF:-/opt/hermod/devices.sh}
 scripts=${HERMOD_SCRIPTS:-/opt/hermod} # where the two scripts lie that a trial was made with
@@ -383,6 +426,7 @@ one_of() { # the one device here with that maker and product: sets $bus
   [ $n -eq 1 ] || no "two devices here have that maker and product, and this does not guess which of them is meant"
 }
 
+everywhere= # whether what is mounted is asked of every space of this machine, and not only of this one
 disk_in_use() { # whether a disk in a device (by its whole path) is in use here: sets $why, in words
   names=
   for b in "$sys"/class/block/*; do
@@ -402,6 +446,10 @@ disk_in_use() { # whether a disk in a device (by its whole path) is in use here:
   awk -v names=" $names " -v numbers=" $numbers " '
     { for (i = 7; i <= NF; i++) if ($i == "-") { s = $(i + 2); sub(/.*\//, "", s); if (index(numbers, " " $3 " ") || index(names, " " s " ")) found = 1; break } }
     END { exit !found }' "$proc/self/mountinfo" 2>/dev/null && return 0
+  # A program with a space of its own can have it mounted there and nowhere else. That is asked before somebody is told to pull it out.
+  [ -z "$everywhere" ] || ! cat "$proc"/[0-9]*/mountinfo 2>/dev/null | awk -v names=" $names " -v numbers=" $numbers " '
+    { for (i = 7; i <= NF; i++) if ($i == "-") { s = $(i + 2); sub(/.*\//, "", s); if (index(numbers, " " $3 " ") || index(names, " " s " ")) found = 1; break } }
+    END { exit !found }' || return 0
   awk -v names=" $names " 'NR > 1 { s = $1; sub(/.*\//, "", s); if (index(names, " " s " ")) found = 1 } END { exit !found }' "$proc/swaps" 2>/dev/null && return 0
   # What the kernel holds without showing it in either: a pool of ZFS, which names the pool where it is mounted and not
   # the disk; a disk of RAID or of LVM, an encrypted disk, swap, whether or not they are at work now; and btrfs, which may
@@ -553,6 +601,7 @@ usb_lend() {
   # What hands devices over hands any that is bound to whoever asks for it by its bus: so one at a time, here, whatever
   # the service believes, and also when it failed to give one back.
   ! bound || no "another USB device of this machine is lent now"
+  ! at_work_on "$bus" || no "it is lent another way now: by what is done with it" # one device is lent one way at a time
   lendable "$bus" "$how"
   load usbip-host
   handing_over
@@ -732,8 +781,8 @@ is_known() { # what root wrote down that a camera or a microphone is: <where it 
     case "$k" in ""|*[!A-Za-z0-9:._+-]*) return 1 ;; esac
     [ ${#k} -le 100 ] || return 1
   done
-  case "$part" in [0-9]|[0-9][0-9]) return 0 ;; esac
-  return 1
+  # Of storage it can be a slot and a part, with a dot between them: 2.1.
+  for k in "${part%.*}" "${part#*.}"; do case "$k" in [0-9]|[0-9][0-9]) ;; *) return 1 ;; esac; done
 }
 
 # One of the properties that known_as read last. Never through echo: a device chooses some of them itself, and echo here
@@ -826,14 +875,14 @@ held_here() {
   [ -n "$found" ]
 }
 
-# What a trial of the closing off was made with: the kernel, the system's manager of units, and the two scripts. With another
+# What a trial of the closing off was made with: the kernel, the system's manager of units, and the three scripts. With another
 # of them it may come out otherwise, and is made again. Sets $with; fails where it cannot be told. This is asked once at the very
 # start, too, before anything is waited for ($began_with): this shell goes on with the script that it began with, also
 # where a new one was put in its place since, and what it tries says nothing of that one.
 made_with() {
   v=$(timeout -k 1 5 "$systemctl" show -p Version --value 2>/dev/null </dev/null 9>&-) || return 1 # of the one that runs, and not of the program on the disk
-  [ -n "$v" ] && [ -r "$scripts/devices.sh" ] && [ -r "$scripts/carry.sh" ] || return 1
-  with="$kernel, $v, $(cat "$scripts/devices.sh" "$scripts/carry.sh" | cksum)"
+  [ -n "$v" ] && [ -r "$scripts/devices.sh" ] && [ -r "$scripts/carry.sh" ] && [ -r "$scripts/lent.pl" ] || return 1
+  with="$kernel, $v, $(cat "$scripts/devices.sh" "$scripts/carry.sh" "$scripts/lent.pl" | cksum)"
 }
 
 # What a trial found on this machine as it is now, which $with says: <camera|microphone>. Sets $seen to yes or no, or to
@@ -859,16 +908,17 @@ keep_found() { { printf '%s\n' "$2" > "$run/own/.new" && chmod 600 "$run/own/.ne
 # somebody asks again: that takes another machine, a new start of it, or whoever runs it. One that could not be made is
 # kept as nothing. Fails, with $why. Only for who has the turn.
 closed_here() {
-  why="with what this machine closes a camera or a microphone off cannot be told now, so none is lent"
+  speaks_of "$1"
+  why="with what this machine closes $these off cannot be told now, so none is lent"
   made_with || return 1
   exchanged="this machine was given another Hermod or another system just now; ask again"
   [ "$with" = "$began_with" ] || { why=$exchanged; return 1; }
   seen_of "$1"
   case "$seen" in
     yes) return 0 ;;
-    no) why="what sends from a camera or a microphone cannot be closed off on this machine, so none is lent; to have it tried again there, as root: devices.sh setup lend $1"; return 1 ;;
+    no) why="$does_it cannot be closed off on this machine, so none is lent; to have it tried again there, as root: devices.sh setup lend $1"; return 1 ;;
   esac
-  why="it took too long to try whether a camera or a microphone can be closed off here"
+  why="it took too long to try whether $these can be closed off here"
   spare 8 || return 1
   came_out=0
   closed_off "$1" || came_out=$?
@@ -881,6 +931,14 @@ closed_here() {
 }
 
 digits() { od -An -N8 -tu4 /dev/urandom | tr -d ' \n'; } # a number that nobody guesses: every account sees the names of units and what programs were started with, and they are to say nothing
+
+# Of which sorts a sentence speaks, and what is closed off for them: <sort>. Sets $these and $does_it.
+speaks_of() {
+  case "$1" in
+    storage|scanner) these="storage or a scanner"; does_it="what works with storage or a scanner" ;;
+    *) these="a camera or a microphone"; does_it="what sends from a camera or a microphone" ;;
+  esac
+}
 
 is_digits() { case "$1" in ""|*[!0-9]*) return 1 ;; esac; [ ${#1} -le 20 ]; }
 
@@ -913,16 +971,17 @@ apart() {
 # microphone is lent here: <camera|microphone>, and $t is for how long it is waited for. Fails with 1 where it could, and with
 # 2 where it could not be tried, both with $why.
 closed_off() {
+  speaks_of "$1"
   other=
   for o in fuse net/tun; do # two that every account may open, where they are: whether it opens for root is tried first
     [ -e "$dev/$o" ] && case "$(stat -c %a "$dev/$o" 2>/dev/null)" in *[67]) true ;; *) false ;; esac && ( : <> "$dev/$o" ) 2>/dev/null || continue
     other=$dev/$o
     break
   done
-  why="whether a camera or a microphone can be closed off here cannot be tried, so none is lent: neither $dev/fuse nor $dev/net/tun is there for every account"
+  why="whether $these can be closed off here cannot be tried, so none is lent: neither $dev/fuse nor $dev/net/tun is there for every account"
   [ -n "$other" ] || return 2
   mine=$(readlink "$proc/1/ns/net" 2>/dev/null) || mine= # that of the first program: a unit that is not closed off has it, wherever this was started
-  why="whether a camera or a microphone can be closed off here cannot be tried, so none is lent: this machine does not say which network it is in"
+  why="whether $these can be closed off here cannot be tried, so none is lent: this machine does not say which network it is in"
   case "$mine" in "net:["*"]") ;; *) return 2 ;; esac
   # Which folders everybody's /tmp and the like are, as the first program sees them: a unit that has its own sees others.
   theirs=
@@ -932,10 +991,10 @@ closed_off() {
     theirs="$theirs$p=$one,"
   done
   [ -n "$theirs" ] || return 2
-  why="the place to try whether a camera or a microphone can be closed off could not be made"
+  why="the place to try whether $these can be closed off could not be made"
   [ -e "$seats" ] || mkdir -m 711 "$seats" 2>/dev/null || return 2
   root_alone "$seats" && [ -d "$seats" ] || return 2
-  if [ "$1" = camera ]; then group=video; else group=audio; fi
+  case "$1" in storage|scanner) try_box "$other" "$mine" "$theirs"; return ;; camera) group=video ;; *) group=audio ;; esac
   n=$(digits); unit=hermod-try-$n; memory=64M; tasks=16; lasts=20; waits=--wait
   at=$(mktemp -d "$seats/$n.XXXXXXXXXX" 2>/dev/null) || return 2
   beside=$(mktemp -d "$seats/$n.XXXXXXXXXX" 2>/dev/null) || { rmdir "$at"; return 2; }
@@ -949,7 +1008,12 @@ closed_off() {
   timeout -k 1 5 "$systemctl" stop "$unit.service" >/dev/null 2>&1 || true # also where it was waited for no longer
   "$chown" 0:0 "$at" "$beside" 2>/dev/null || true
   rm -rf "$at" "$beside"
-  why="whether a camera or a microphone can be closed off here could not be tried, so none is lent"
+  what_it_could
+}
+
+# What a trial said by the number with which it ended, in $ended. Fails as closed_off does.
+what_it_could() {
+  why="whether $these can be closed off here could not be tried, so none is lent"
   # Of an end that counts as a good one, systemd-run says 0. The trial itself never ends with that, so it is the 40.
   [ "$ended" -ne 0 ] || ended=40
   case "$ended" in 4[0-9]|5[0-5]) ;; *) return 2 ;; esac
@@ -958,7 +1022,7 @@ closed_off() {
   [ $((could & 2)) -eq 0 ] || it_could="$it_could, reach the network"
   [ $((could & 4)) -eq 0 ] || it_could="$it_could, write outside its own folder"
   [ $((could & 8)) -eq 0 ] || it_could="$it_could, see what others have in /run"
-  why="what sends from a camera or a microphone cannot be closed off on this machine, so none is lent. It could${it_could#,}"
+  why="$does_it cannot be closed off on this machine, so none is lent. It could${it_could#,}"
   [ $could -eq 0 ]
 }
 
@@ -1277,6 +1341,659 @@ sense_back() {
   echo ok
 }
 
+# ── storage and a scanner, by what is done with them, at the machine that lends ──
+
+ids_in() { i=${1#*/}; echo "${i%%/*}"; } # the maker and product in what root wrote down of a device
+
+# What a USB device is, in the form in which a camera is written down (is_known), from the kernel alone: <its bus id>. The last
+# of the four, its part, is of storage the slot and the part with the files that is lent (files_on), as 2.1, with a 0 for the one
+# that was not said, and 0 alone where neither was. The
+# place is the controller, the version of USB of the bus, and the ports on the way; none of it is the device's to say. Sets
+# $known, and $mark to which plugging-in it is. Fails where it is gone, or cannot be told from others.
+usb_known_as() {
+  known=; mark=
+  d=$sys/bus/usb/devices/$1
+  real=$(readlink -f "$d") && [ -d "$real" ] || return 1
+  from=${real%/"$1"}; from=${from%/[0-9]*-*} # without the hubs on the way; there may be more than one
+  while :; do case "${from##*/}" in usb[0-9]*) break ;; [0-9]*-[0-9]*) from=${from%/*} ;; *) return 1 ;; esac; done
+  usb=$(cat "$from/version" 2>/dev/null | tr -d ' ') || usb=
+  usb=${usb%%.*}
+  case "$usb" in [1-9]) ;; *) return 1 ;; esac
+  by=${from%/*}; by=${by##*/}
+  ids=$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)
+  is_id "$ids" || return 1
+  k=$(cat "$d/serial" 2>/dev/null) || k=
+  case "$k" in
+    "") k=- ;;
+    -|*[!A-Za-z0-9:._+-]*) k=sum-$(printf '%s' "$k" | cksum | cut -d ' ' -f 1) ;;
+  esac
+  [ ${#k} -le 100 ] || k=sum-$(printf '%s' "$k" | cksum | cut -d ' ' -f 1)
+  mark=$(cat "$d/busnum" 2>/dev/null)-$(cat "$d/devnum" 2>/dev/null)
+  case "$mark" in [0-9]*-*[0-9]) case "$mark" in *[!0-9-]*|*-*-*) return 1 ;; esac ;; *) return 1 ;; esac
+  known=$by-usbv$usb-${1#*-}/$ids/$k/0
+  ( is_known "$known" )
+}
+
+find_usb() { is_there "$1" || no "it is not plugged in now, or not where it was when it was set up"; }
+
+is_there() { # whether the device that was written down is here, in the port that it was in: sets $bus and $mark: <what it is>
+  bus=
+  for f in "$sys"/bus/usb/devices/*; do
+    b=${f##*/}
+    case "$b" in usb*|*:*) continue ;; esac
+    is_bus "$b" && usb_known_as "$b" && [ "${known%/*}" = "${1%/*}" ] || continue
+    bus=$b
+    return 0 # no two are in one place
+  done
+  return 1
+}
+
+same_plugging() { usb_known_as "$1" && [ "${known%/*}" = "${2%/*}" ] && [ "$mark" = "$3" ]; } # whether it was there all the while: <bus id> <what it is> <which plugging-in>
+
+at_work_on() { # whether what works with storage or a scanner has the device at that bus
+  for f in "$run"/working/*; do
+    [ -f "$f" ] || continue
+    u=; d=; b=
+    read -r u d b rest < "$f" || true
+    [ "$b" != "$1" ] || return 0
+  done
+  return 1
+}
+
+work_of() { # what a name is, as root wrote it down: sets $s to storage or scanner, $which to what it is, and $how to any or known
+  root_alone "$list" || no "what this machine lends is not written where root alone writes: devices.sh setup, as root"
+  [ -f "$list/$1" ] || no "it is not lent from this machine"
+  root_alone "$list/$1" || no "what this machine lends is not written where root alone writes: devices.sh setup, as root"
+  s=; which=; how=
+  read -r s which how < "$list/$1" || true
+  how=${how:-known}
+  case "$s:$how" in storage:known|storage:any|scanner:known) is_known "$which" ;; *) false ;; esac || no "what is written here of that device is not understood"
+}
+
+# Which card, or other medium, is in a disk now: <a disk, or a part of one>. The kernel gives each a number of its own, also in the same
+# reader (from its version 5.15 on). Sets $of to the whole disk, and $seq to that number, or to - where there is none.
+medium_of() {
+  of=$1
+  r=$(readlink -f "$sys/class/block/$1") || r=
+  [ ! -e "$r/partition" ] || { of=${r%/*}; of=${of##*/}; }
+  seq=$(cat "$sys/class/block/$of/diskseq" 2>/dev/null) || seq=
+  case "$seq" in ""|*[!0-9]*) seq=- ;; esac
+}
+
+same_medium() { # whether it is in there still: <the whole disk> <its number>
+  [ "$(cat "$sys/class/block/$1/size" 2>/dev/null || echo 0)" != 0 ] || return 1
+  [ "$(cat "$sys/class/block/$1/diskseq" 2>/dev/null || echo -)" = "$2" ]
+}
+
+# What is on a device that can be lent: <its whole path> <known|any> <the number of the slot, or 0> <the number of the part, or 0>.
+# Sets $disk to the one part of it that holds files, $holds_files to its file system, and $of and $seq to what is in it (medium_of);
+# or refuses, and where more than one part holds files and which is meant was not said, it lists them and says what to type. The slots
+# of a reader are counted from 1, in the order in which it numbers them itself, and so are the parts of a disk; what is not divided is
+# part 1. blkid reads what the disk says of itself, and its answer is only compared.
+files_on() {
+  names=; disk=; found=0; odd=; several=; pairs=" "; its_slot=; its_part=; two_slots=; two_parts=
+  for b in "$sys"/class/block/*; do
+    [ -e "$b" ] || continue
+    r=$(readlink -f "$b") || continue
+    case "$r/" in "$1"/*) names="$names ${b##*/}" ;; esac
+  done
+  for n in $names; do
+    case "$n" in *[!A-Za-z0-9-]*) continue ;; esac
+    # A reader without a card in that slot; and a disk that is divided: then its parts are looked at.
+    [ "$(cat "$sys/class/block/$n/size" 2>/dev/null)" != 0 ] || continue
+    whole=yes
+    for p in "$sys/class/block/$n/"*/partition; do [ ! -e "$p" ] || whole=; done
+    [ -n "$whole" ] || continue
+    nr=$(cat "$sys/class/block/$n/partition" 2>/dev/null) || nr=1
+    r=$(readlink -f "$sys/class/block/$n") || continue
+    slot=${r%%/block/*}; slot=${slot##*:}
+    case "$slot" in [0-9]|[1-9][0-9]) slot=$((slot + 1)) ;; *) slot=1 ;; esac
+    [ "$3" = 0 ] || [ "$slot" = "$3" ] || continue
+    [ "$4" = 0 ] || [ "$nr" = "$4" ] || continue
+    spare 5 || no "it took too long to look at it"
+    medium_of "$n" # before it is read, so that what is mounted later is what was read
+    forgets "$of" "$n" && as_it_is "$n" || no "the system here still remembers what was in it before; ask again in a moment"
+    probed=$(timeout -k 1 "$t" "$blkid" -p -o export "$dev/$n" 2>/dev/null 9>&-) || continue
+    kind_of=$(printf '%s\n' "$probed" | sed -n 's/^TYPE=//p' | head -n 1)
+    case "$kind_of" in ""|*[!A-Za-z0-9_]*) continue ;; esac
+    # The small part from which a computer starts, which some systems put on every stick that they prepare: nobody means it who does not say so.
+    [ "$4" != 0 ] || ! printf '%s\n' "$probed" | grep -qix 'PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b' || continue
+    case "$2:$kind_of" in
+      *:vfat|*:exfat|any:*) disk=$n; holds_files=$kind_of; its_of=$of; its_seq=$seq; found=$((found + 1))
+        [ -z "$its_slot" ] || [ "$its_slot" = "$slot" ] || two_slots=yes
+        case "$pairs" in *" $slot."*) two_parts=yes ;; esac
+        pairs="$pairs$slot.$nr "; its_slot=$slot; its_part=$nr
+        [ $found -gt 6 ] || several="$several, slot $slot part $nr ($(awk '{ printf($1 < 1953125 ? "%.0f MB" : "%.1f GB", $1 * 512 / ($1 < 1953125 ? 1e6 : 1e9)) }' "$sys/class/block/$n/size" 2>/dev/null || echo "its size is not known"))" ;;
+      *) odd=$kind_of ;;
+    esac
+  done
+  [ -n "$names" ] || no "there is no disk in it now"
+  if [ $found -gt 1 ]; then
+    [ $found -le 6 ] || several="$several, and more"
+    say=; [ -z "$two_slots" ] && [ "$3" = 0 ] || say=" --slot $its_slot"
+    [ -z "$two_parts" ] && [ "$4" = 0 ] || say="$say --part $its_part"
+    no "more than one part of it holds files, and which is meant was not said: ${several#, }. Say it like this:$say"
+  fi
+  if [ $found -eq 0 ] && [ -z "$odd" ]; then
+    [ "$3$4" != 00 ] || no "nothing is on it now that can be read here: no card is in it, or it holds no files"
+    meant=; [ "$3" = 0 ] || meant=" slot $3"
+    [ "$4" = 0 ] || meant="$meant part $4"
+    no "${meant# } is not on it now, or holds no files that can be read here"
+  fi
+  [ $found -eq 1 ] || no "its file system ($odd) is not one that is read here without more (vfat, exfat), $lent_only_when_said"
+  of=$its_of; seq=$its_seq
+}
+
+# What is mounted under a path, as the first program sees it; or this one, which may be in a space of its own: <path> [self]
+mounted_here() { awk -v at="$1" 'index($5, at) == 1 { print $5; exit }' "$proc/${2:-1}/mountinfo" 2>/dev/null || true; }
+
+also_mounted() { # whether what is mounted at that path is mounted anywhere else on this machine: <path>
+  awk -v at="$1" '$5 == at { mine = $3; next } { others[$3] = 1 } END { exit !(mine != "" && mine in others) }' "$proc/1/mountinfo" 2>/dev/null
+}
+
+# As long as storage is on the list, the port that it is in is the house's, and what opens sticks and cards for whoever sits at the screen
+# (udisks) does not have it: a desktop opens each stick that is plugged in and each card that is pushed in, and then it is in use and
+# lent to nobody. It is hidden (UDISKS_IGNORE); to say only that it is not to be opened by itself (UDISKS_AUTO) is not heeded by
+# every desktop, which a trial on a real one showed. 'hermod mine' gives it to whoever is at the machine: then a file with its
+# name is in $shown, the rule passes over it, and it is there for them as any stick is (work_show, work_hide).
+#
+# One file of rules for all of it, made anew from the list whenever that changes, so that it never says something else than the list; and
+# like the list, root alone reads it, because a serial number is in it. Each is for the very device: the port that it is in, its
+# maker and model, on which half of that port it is, the faster or the slower, and its serial number where it has one. The number of the
+# bus is left out, because it can be another after the next start.
+rules_by_the_list() {
+  to=$rules/90-hermod-storage.rules
+  all=
+  if root_alone "$list"; then
+    for f in "$list"/*; do
+      [ -f "$f" ] && root_alone "$f" && is_name "${f##*/}" || continue
+      s=; which=; rest=
+      read -r s which rest < "$f" || true
+      [ "$s" = storage ] && is_known "$which" || continue
+      case "$place" in *-usbv[12]-*) speed='?|??|???' ;; *-usbv[3-9]-*) speed='????*' ;; *) continue ;; esac
+      case "$serial" in -|sum-*) serial= ;; *) serial=", ATTRS{serial}==\"$serial\"" ;; esac
+      all="${all}SUBSYSTEM==\"block\", DEVPATH==\"*/${place%-usbv?-*}/usb*-${place##*-}/*\", ATTRS{idVendor}==\"${ids%:*}\", ATTRS{idProduct}==\"${ids#*:}\", ATTRS{speed}==\"$speed\"$serial, TEST!=\"$shown/${f##*/}\", ENV{UDISKS_IGNORE}=\"1\"
+"
+    done
+  fi
+  if [ -n "$all" ]; then
+    mkdir -p "$rules"
+    ( umask 077; printf '# Hermod: storage that this machine lends is not shown to the desktop here, but while somebody said "hermod mine".\n%s' "$all" > "$rules/.90-hermod-storage.rules.new" )
+    mv -f "$rules/.90-hermod-storage.rules.new" "$to"
+  elif [ -e "$to" ]; then rm -f "${to:?}"
+  else return 0
+  fi
+  timeout -k 1 3 "$udevadm" control --reload >/dev/null 2>&1 9>&- || true
+}
+
+looked_at_anew() { # what hangs at that device, by the rules as they are now: <its whole path, or nothing>
+  [ ! -d "$1" ] || timeout -k 1 3 "$udevadm" trigger --action=change --subsystem-match=block "--parent-match=$1" >/dev/null 2>&1 9>&- || true
+}
+
+# Where the storage hangs that a name on the list is, as long as it is there: sets $hangs to its whole path, or to nothing: <name>
+hangs_where() {
+  hangs=
+  [ -f "$list/$1" ] && root_alone "$list" && root_alone "$list/$1" || return 0
+  s=; which=; rest=
+  read -r s which rest < "$list/$1" || true
+  [ "$s" = storage ] && ( is_known "$which" ) && is_there "$which" || return 0
+  hangs=$(readlink -f "$sys/bus/usb/devices/$bus") || hangs=
+}
+
+# It is hidden from the desktop: <name> <its whole path>. By what udev itself then says of the disk that is lent, $disk; a machine
+# without udev has nothing that opens sticks in that way. Fails where it is not hidden, and then it is not lent: the desktop could open
+# it a second time, beside the loan.
+hidden() {
+  was_shown=; [ ! -e "$shown/$1" ] || was_shown=yes
+  rm -f "${shown:?}/$1"
+  [ -S "$udev_hears" ] || return 0
+  i=0
+  while :; do
+    [ -n "$was_shown" ] || ! spare 3 || ! timeout -k 1 "$t" "$udevadm" info -q property "$sys/class/block/$disk" 2>/dev/null 9>&- | grep -qx 'UDISKS_IGNORE=1' || return 0
+    was_shown=
+    i=$((i + 1))
+    [ $i -lt 4 ] && in_time || return 1
+    looked_at_anew "$2"
+    ! spare 4 || timeout -k 1 "$t" "$udevadm" settle -t 3 >/dev/null 2>&1 9>&- || true
+  done
+}
+
+# For a loan that writes, and for its one disk: from the moment that its card leaves the reader nothing more is written to that disk,
+# whatever is put into it afterwards. What was meant for the first card would go to the second: that was seen with two real cards,
+# which were exchanged between two of the kernel's questions, 4.8 MB in the seconds until the service looked. So
+# the kernel asks the disk ten times a second whether its card is there still, where it else does so every two seconds: no hand puts
+# another in so fast that the empty reader is not seen. And when it says that something changed, the leaving too, udev has the
+# disk take nothing more, at once: by a rule that comes before all others, because some of those read from the disk first. It
+# has a program write the word, and at that place in the rules (PROGRAM; what RUN names comes after all rules): what udev writes by
+# itself (ATTR) has no end of line, and the kernel refuses this word without one. What
+# the kernel still has in memory then goes nowhere. (What works with it, lent.pl, looks at the number of the card by itself besides,
+# before it writes and before it says that something is on it; and the service looks every few seconds.)
+#
+# The rule is gone with the loan, or with the next start. Not where the kernel does not number the cards: nothing here would know
+# then that the disk is to be let work again: <the number of the loan> <its whole path>
+stops_with_its_card() {
+  [ "$writes" = rw ] && [ "$seq" != - ] || return 0
+  r=$(readlink -f "$sys/class/block/$of") || r=
+  case "$r" in "$2"/*[!A-Za-z0-9/:._-]*) return 0 ;; "$2"/*) ;; *) return 0 ;; esac
+  ( umask 022; mkdir -p "$rules_now" && umask 077 \
+    && printf 'SUBSYSTEM=="block", DEVPATH=="%s", ENV{DISK_MEDIA_CHANGE}=="1", PROGRAM=="/bin/sh -c \047echo offline > %s/device/state\047"\n' "${r#"$sys"}" "$r" > "$rules_now/00-hermod-lent-$1.rules" ) 2>/dev/null || return 0
+  timeout -k 1 3 "$udevadm" control --reload >/dev/null 2>&1 9>&- || true
+  [ "$poll" = - ] || within "$sys/class/block/$of/events_poll_msecs" 100 || noted "the system here does not ask a card reader more often whether its card is there: that a card is exchanged is noticed later"
+}
+
+# What the kernel remembers of a disk, or of a part of it, it forgets: what it read of one card it would else give out for the next, and a
+# mount would go by the tables of the first and write by them onto the second. It is gone when this is over; nothing in it is still to
+# be written, because nobody has the disk open, or because it took nothing when that was tried. Fails where one did not: <disk or part> ...
+forgets() {
+  forgot=0
+  for m in "$@"; do spare 5 && timeout -k 1 "$t" "$blockdev" --flushbufs "$dev/$m" >/dev/null 2>&1 9>&- || forgot=1; done
+  return $forgot
+}
+
+# Whether what the kernel gives out of it is what is on it: its first megabyte, where the tables are, read past that memory and through
+# it. (Not by dd: the one of some systems cannot read past it.) Where it cannot be read past, that the kernel was told to forget is all there is.
+as_it_is() { # <disk or part>
+  spare 6 || return 1
+  # shellcheck disable=SC2016
+  timeout -k 1 "$t" "$perl" -e '
+    use Fcntl;
+    sub first {
+      my ($how) = @_;
+      sysopen(my $f, $ARGV[0], O_RDONLY | $how) or exit 0;
+      my $all = "";
+      for (1 .. 16) {
+        my $b = "\0" x 73728;                                  # a place in it that begins where a page does: the kernel asks for that
+        my $at = -unpack("J", pack("p", $b)) & 4095;
+        my $n = sysread($f, $b, 65536, $at);
+        exit 0 if !defined $n && $how;
+        last if !$n;
+        $all .= substr($b, $at, $n);
+      }
+      return $all;
+    }
+    exit(first(O_DIRECT) eq first(0) ? 0 : 1)' "$dev/$1" >/dev/null 2>&1 </dev/null 9>&-
+}
+
+# A disk that was stopped ($state_of) works again, with whatever card is in it now. The rule of the loan goes first, because that it
+# works again is a change too, and the rule would stop it for that. The kernel takes the reader for empty until it is told to look; it has
+# looked when the word is written. And what it remembers of the card before is gone: <the number of the loan>
+works_again() {
+  its_rule_goes "$1"
+  [ ! -S "$udev_hears" ] || ! spare 4 || timeout -k 1 "$t" "$udevadm" settle -t 3 >/dev/null 2>&1 9>&- || true
+  i=0
+  while :; do
+    within "$state_of" running || true
+    within "${state_of%/state}/rescan" 1 || true
+    forgets "$of" || true
+    for p in "$sys/class/block/$of/"*/partition; do [ ! -e "$p" ] || { p=${p%/partition}; forgets "${p##*/}" || true; }; done
+    i=$((i + 1))
+    [ "$(cat "$state_of" 2>/dev/null)" = offline ] && [ $i -lt 3 ] && in_time || return 0
+    sleep 0.3 9>&-
+  done
+}
+
+its_rule_goes() { # <the number of the loan>
+  [ -e "$rules_now/00-hermod-lent-$1.rules" ] || return 0
+  rm -f "${rules_now:?}/00-hermod-lent-$1.rules"
+  timeout -k 1 3 "$udevadm" control --reload >/dev/null 2>&1 9>&- || true
+}
+
+# Something that must be done where the whole machine is, and not in the space that this runs in: by a unit of its own, that
+# is waited for: <what for> <command ...>. In $t seconds at most; what goes on after that goes on by itself.
+outside() {
+  o=$1; shift
+  timeout -k 1 "$t" "$systemd_run" --quiet --wait --collect "--unit=hermod-$o-$(digits)" --description="Hermod: storage that this machine lends" -p StandardError=null "$@" >/dev/null 2>&1 9>&-
+}
+
+# How a file system is mounted: nothing on it runs, is a device, or gives a right; and nothing is written to it by looking.
+# FAT and exFAT know no owners of files, so whoever works with them is told to be theirs; the folder that they are in lets
+# nobody else come so far. One that knows owners shows what its files allow to everybody, and no more.
+how_mounted() { # <file system> <ro|rw>: sets $as and $with_options
+  as=$1; with_options=$2,nosuid,nodev,noexec,noatime
+  case "$1" in
+    vfat) with_options=$with_options,fmask=0111,dmask=0000,shortname=mixed,utf8=1 ;;
+    exfat) with_options=$with_options,fmask=0111,dmask=0000,iocharset=utf8 ;;
+    ntfs) as=ntfs3; with_options=$with_options,fmask=0111,dmask=0000,iocharset=utf8 ;;
+    hfsplus) with_options=$with_options,umask=0000 ;;
+    udf) with_options=$with_options,umask=0000,iocharset=utf8 ;;
+    ext2|ext3|ext4) with_options=$with_options,errors=remount-ro; [ "$1$2" = ext2ro ] || [ "$2" = rw ] || with_options=$with_options,noload ;; # a stick can ask for the machine to stop at an error
+    xfs) [ "$2" = rw ] || with_options=$with_options,norecovery ;;
+  esac
+}
+
+# A unit that works with one thing of this machine for whoever borrowed it. It sees nothing of the machine: its root is an
+# empty folder, in which there are the programs of the system, to be read only, and what is named here. (To lay an empty
+# folder over the root of the machine, TemporaryFileSystem=/, is passed over without a word: tried with systemd 259.) A
+# place in that root is meant only where a '+' says so: without it the memory that all accounts share and the way into the
+# system's log were there still, which the trial found; and with systemd 255 its own /run was one that everybody writes in.
+# What else keeps it in is as for a camera (apart). $box is where its root is; $unit, $group, $memory, $tasks, $lasts,
+# $waits, $stops (for how long it may be at its end) and $speaks (the ways in which it may speak) are its own, and what follows are more words for systemd-run, and its
+# command.
+boxed() {
+  # shellcheck disable=SC2086
+  timeout -k 1 "$t" "$systemd_run" --quiet $waits --collect "--unit=$unit" --description="Hermod: what another machine of the house does with storage or a scanner of this one" \
+    -p "RootDirectory=$box/root" -p MountAPIVFS=yes -p "BindReadOnlyPaths=/usr /bin /lib -/lib64 $lent:/lent.pl" -p PrivateDevices=yes \
+    -p DynamicUser=yes -p "SupplementaryGroups=$group" -p DevicePolicy=closed -p PrivateNetwork=yes -p ProtectSystem=strict -p "InaccessiblePaths=-+/dev/shm -+/run/systemd/journal" -p ReadOnlyPaths=+/run \
+    -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes -p CapabilityBoundingSet= \
+    -p ProtectProc=invisible -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes -p PrivateIPC=yes \
+    -p RestrictNamespaces=yes -p LockPersonality=yes -p "RestrictAddressFamilies=$speaks" -p StandardError=null \
+    -p "MemoryMax=$memory" -p "TasksMax=$tasks" -p "TimeoutStopSec=$stops" -p "RuntimeMaxSec=$lasts" -p "SuccessExitStatus=143 40" "$@" >/dev/null 2>&1 9>&-
+}
+
+# Whether such a unit is closed off on this machine, as closed_off tries it for a camera, and with the same answers: <a
+# device that every account may open> <the network of the first program> <which folders /tmp and the like are for it>
+try_box() {
+  n=$(digits); unit=hermod-try-$n; group=; memory=64M; tasks=16; lasts=20; waits=--wait; stops=3; speaks=AF_UNIX
+  box=$(mktemp -d "$seats/$n.XXXXXXXXXX" 2>/dev/null) || return 2
+  { mkdir "$box/root" "$box/files" && chmod 755 "$box/root" && chmod 777 "$box/files"; } 2>/dev/null || { rm -rf "$box"; return 2; }
+  ended=0
+  # With what a loan for reading has: a folder that everybody could write, were it not there to be read only.
+  boxed -p "BindReadOnlyPaths=$box/files:/files" /usr/bin/perl /lent.pl tried "$1" "$2" "$3" || ended=$?
+  timeout -k 1 5 "$systemctl" stop "$unit.service" >/dev/null 2>&1 || true
+  rm -rf --one-file-system "$box"
+  what_it_could
+}
+
+# What works with a device for that name is ended, and what was mounted for it is mounted no more: only when all that was
+# written to it is on it. Whether that is so, by a clear answer of the system: where none came, it is asked for again, and
+# until then it counts as lent. A stick that is slow may take longer than one request: what was begun goes on meanwhile.
+work_ended() {
+  u=; d=; b=; its=; of=; seq=; poll=
+  if [ -f "$run/working/$1" ]; then read -r u d b its of seq poll < "$run/working/$1" || true; fi
+  case "$u" in hermod-files-*|hermod-scan-*) ;; *) u= ;; esac
+  n=${u##*-}
+  is_digits "$n" || u=
+  case "$d" in "$seats/$n".*) case "${d#"$seats/"}" in *[!A-Za-z0-9.]*) d= ;; esac ;; *) d= ;; esac
+  # Another card is in the reader, or none: what the kernel still has of the first is not to be written to it, and to mark that one as
+  # closed neither. So the disk takes nothing until the first is let go, and that before anything else is done here: what works with it
+  # deletes what is left of a copy when it is ended. It is the disk of the loan only where it still hangs at that very device.
+  state_of=; safe=yes
+  if [ -n "$b" ] && [ -n "$its" ] && [ "${of:--}" != - ] && [ "${seq:--}" != - ] && is_bus "$b" && [ "$(cat "$sys/bus/usb/devices/$b/busnum" 2>/dev/null)-$(cat "$sys/bus/usb/devices/$b/devnum" 2>/dev/null)" = "$its" ]; then
+    r=$(readlink -f "$sys/class/block/$of") || r=
+    w=$(readlink -f "$sys/bus/usb/devices/$b") || w=
+    [ -z "$w" ] || case "$r" in "$w"/*) state_of=$sys/class/block/$of/device/state ;; esac
+    if [ -n "$state_of" ] && [ -n "$(mounted_here "${d:-/none}/box/files")" ] && ! same_medium "$of" "$seq"; then
+      [ ! -e "$state_of" ] || within "$state_of" offline || true
+      [ "$(cat "$state_of" 2>/dev/null)" = offline ] || safe=
+    fi
+  fi
+  if [ -n "$u" ]; then
+    # One that is ending already, because it deletes what is left of a copy, is not waited for once more: others wait for this helper.
+    says_state is-active "$u.service"
+    waits_not=; [ "$state" != deactivating ] || waits_not=--no-block
+    # shellcheck disable=SC2086
+    ! spare 4 || timeout -k 1 "$t" "$systemctl" stop $waits_not "$u.socket" "$u.service" >/dev/null 2>&1 9>&- || true
+    for w in "$u.socket" "$u.service"; do
+      says_state is-active "$w"
+      case "$state" in inactive|failed|unknown) ;; *) return 1 ;; esac
+    done
+  fi
+  [ -n "$safe" ] || return 1 # to unmount it would write to the other card: it stays as it is until the reader is pulled out
+  if [ -n "$d" ] && [ -d "$d" ]; then
+    if [ -n "$(mounted_here "$d/box/files")" ]; then
+      # What was written is sent to it first, by itself: where another space on this machine has the mount too, to let it go
+      # here writes nothing. That this fails for one that was pulled out is no reason to keep it.
+      # shellcheck disable=SC2016
+      ! spare 10 || outside umount /bin/sh -c '/usr/bin/sync -f "$2"; exec "$1" -- "$2"' sh "$umount" "$d/box/files" || true
+      [ -z "$(mounted_here "$d/box/files")" ] || return 1
+    fi
+    # The space of this very helper was made while it was mounted, and has it still where a machine does not pass on such changes.
+    [ -z "$(mounted_here "$d/box/files" self)" ] || "$umount" -- "$d/box/files" >/dev/null 2>&1 9>&- || return 1
+    # Nothing is under this any more but what the system made for the unit; and nothing that is mounted is gone into.
+    rmdir "$d/box/files" 2>/dev/null || [ ! -e "$d/box/files" ] || return 1
+    rm -rf --one-file-system "$d/box"
+    rm -f "$d/in"
+    rmdir "$d" 2>/dev/null || true
+  fi
+  [ -z "$state_of" ] || [ "$(cat "$state_of" 2>/dev/null)" != offline ] || works_again "$n"
+  case "$state_of:$poll" in :*|*:|*:-) ;; *) within "${state_of%/device/state}/events_poll_msecs" "$poll" || true ;; esac # as often as before
+  real=
+  [ -z "$b" ] || ! is_bus "$b" || real=$(readlink -f "$sys/bus/usb/devices/$b" 2>/dev/null) || real=
+  [ -z "$u" ] || its_rule_goes "$n"
+  rm -f "$run/working/$1"
+  [ -z "$u" ] || [ -n "$refusing" ] || case "$u" in hermod-files-*) noted "storage of this machine is lent no more" ;; *) noted "a scanner of this machine is lent no more" ;; esac
+}
+
+work_refused() { # what was begun for a name is undone, and why it did not begin: <name> <why>
+  late=6; refusing=yes; r_why=$2
+  work_ended "$1" || true
+  no "$r_why"
+}
+
+# Whether a disk in a device is in use here, and not only looked at for a moment by what was told that it is there again: <its whole
+# path>. Sets $why.
+used_here() {
+  i=0
+  while disk_in_use "$1"; do
+    i=$((i + 1))
+    case "$why" in *"is open in a program here"*) [ $i -le 4 ] || return 0 ;; *) return 0 ;; esac
+    sleep 0.5 9>&-
+  done
+  return 1
+}
+
+work_lend() {
+  [ $# -eq 3 ] && is_name "$1" && ( is_known "$2" ) || no "that is not the name of a device, what it is, and how it is lent"
+  case "$3" in ro|rw) writes=$3 ;; *) no "say how it is lent: ro or rw" ;; esac
+  name=$1
+  work_of "$name"
+  [ "$2" = "$which" ] || no "what the service takes that name for is not what root wrote down: set it up again"
+  [ "$s:$writes" != scanner:rw ] || no "nothing is written to a scanner"
+  set_up_to lend
+  is=$which; sort=$s; any=$how
+  closed_here "$sort" || { noted "$(a_sort) of this machine was not lent: $why"; no "$why"; }
+  work_ended "$name" || no "what was done with it before could not be ended: what was written may still be on its way to it"
+  find_usb "$is"
+  at=$bus; plugged=$mark
+  [ ! -e "$drivers/$at" ] || no "it is lent another way now: as the USB device that it is"
+  ! at_work_on "$at" || no "it is lent under another name now"
+  real=$(readlink -f "$sys/bus/usb/devices/$at") || no "it is not plugged in now"
+  if [ "$sort" = storage ]; then
+    ! used_here "$real" || no "$why"
+    part=${is##*/}
+    case "$part" in *.*) ;; *) part=0.0 ;; esac
+    files_on "$real" "$any" "${part%.*}" "${part#*.}"
+    # On a kernel that does not number them, one card that is taken for another would have the files of the first written over it.
+    [ "$writes" = ro ] || [ "$seq" != - ] || [ "$(cat "$sys/class/block/$of/removable" 2>/dev/null)" != 1 ] || no "the system here is too old to see that a card was exchanged for another, so what can be taken out is lent for reading only"
+    how_mounted "$holds_files" "$writes"
+  else
+    node=$dev/bus/usb/$(printf '%03d/%03d' "${plugged%-*}" "${plugged#*-}")
+    [ -e "$node" ] || no "it is not plugged in now"
+    ! held_here "$node" || no "a program of this machine is using it now"
+  fi
+  in_time || no "it took too long to look at it"
+  [ -e "$seats" ] || mkdir -m 711 "$seats"
+  root_alone "$seats" && [ -d "$seats" ] || no "$seats is not root's alone"
+  n=$(digits); lasts=12h10min; waits=; group=; stops=3
+  if [ "$sort" = storage ]; then unit=hermod-files-$n; else unit=hermod-scan-$n; fi
+  # The folder of the loan is for the service to come through to the socket. Beside that is the box, which is root's alone: in
+  # it are the root of the unit, and the stick, which so no account of this machine reaches, the service's neither.
+  place=$(mktemp -d "$seats/$n.XXXXXXXXXX" 2>/dev/null) || no "the place for it could not be made"
+  if [ "$sort" = storage ]; then medium="$of $seq"; else medium="- -"; fi
+  poll=-
+  if [ "$sort:$writes" = storage:rw ] && [ "$seq" != - ]; then
+    poll=$(cat "$sys/class/block/$of/events_poll_msecs" 2>/dev/null) || poll=-
+    case "$poll" in -1) ;; 100) poll=-1 ;; ""|*[!0-9]*) poll=- ;; esac # 100 is what a loan has it do: one that was not undone
+  fi
+  echo "$unit $place $at $plugged $medium $poll" > "$run/working/$name"
+  box=$place/box
+  { mkdir -m 700 "$box" && mkdir "$box/root" "$box/files" && "$chown" "0:$account" "$place" && chmod 750 "$place"; } 2>/dev/null || work_refused "$name" "the place for it could not be made"
+  if [ "$sort" = storage ]; then
+    hidden "$name" "$real" || work_refused "$name" "it could not be hidden from what opens sticks for whoever is at the screen here"
+    stops_with_its_card "${unit##*-}" "$real"
+    spare 10 || work_refused "$name" "it took too long to look at it"
+    # By the driver of the kernel alone (-i): no program for another file system is started for it.
+    outside mount "$mount" -i -t "$as" -o "$with_options" -- "$dev/$disk" "$box/files" && [ -n "$(mounted_here "$box/files")" ] \
+      || work_refused "$name" "what is on it could not be opened here: its file system may be damaged, or this machine cannot read it$([ "$writes" = ro ] || echo ", or it is protected against writing")"
+    # It was there from before it was looked at until now, and the same card in it, so what is mounted is what was looked at.
+    same_plugging "$at" "$is" "$plugged" && same_medium "$of" "$seq" || work_refused "$name" "it was pulled out"
+    # And nobody here opened it in the moment before it was hidden: they were first.
+    ! also_mounted "$box/files" || work_refused "$name" "somebody at this machine has opened it just now"
+    memory=256M; tasks=32; speaks=AF_UNIX
+    # What ends in the middle of a copy finishes what it is flushing (about a second, and on the slowest stick a quarter of a megabyte)
+    # and deletes the part. That is given a minute; whoever asks for it back is told meanwhile that it is not back yet.
+    if [ "$writes" = rw ]; then stops=60; set -- -p "BindPaths=$box/files:/files" -p ReadWritePaths=+/files; else set -- -p "BindReadOnlyPaths=$box/files:/files"; fi
+    # The number of the card that is in it now, and its size, from the kernel itself, each time that it looks.
+    [ "$seq" = - ] || set -- "$@" -p "BindReadOnlyPaths=$sys/class/block/$of/diskseq:/card/diskseq $sys/class/block/$of/size:/card/size"
+    set -- "$@" /usr/bin/perl /lent.pl files "$writes" "$holds_files" "$seq"
+  else
+    # The group to which the system's own rules for scanners give them. What finds USB devices asks the kernel by a
+    # netlink socket (AF_NETLINK), and without that finds none; in a network of its own that leads nowhere.
+    ! getent group scanner >/dev/null 2>&1 || group=scanner
+    memory=1G; tasks=64; speaks="AF_UNIX AF_NETLINK"
+    set -- -p "BindPaths=$node" -p "DeviceAllow=$node rw" -p "BindReadOnlyPaths=-$sane:/etc/sane.d -/etc/hp" /usr/bin/perl /lent.pl scan
+  fi
+  # The system itself makes the socket and holds it, for root and the service and nobody else from the first moment on; the
+  # unit is handed it, and starts when somebody connects.
+  spare 8 || work_refused "$name" "it took too long to look at it"
+  boxed "--socket-property=ListenStream=$place/in" --socket-property=SocketUser=root "--socket-property=SocketGroup=$account" --socket-property=SocketMode=0660 \
+    --socket-property=RemoveOnStop=yes "$@" || work_refused "$name" "what works with it could not be started"
+  i=0
+  while [ ! -S "$place/in" ]; do
+    i=$((i + 1))
+    [ $i -le 50 ] && in_time || work_refused "$name" "what works with it did not start"
+    sleep 0.1 9>&-
+  done
+  noted "$(a_sort) of this machine begins to be lent"
+  echo "$place/in $at $plugged $medium"
+}
+
+a_sort() { if [ "$sort" = scanner ]; then echo "a scanner"; else echo "storage"; fi; }
+
+work_back() {
+  [ $# -eq 1 ] && is_name "$1" || no "that is not the name of a device"
+  set_up_to lend
+  work_ended "$1" || no "it could not be given back yet: what was written may still be on its way to it"
+  echo ok
+}
+
+# Whether storage of that name can be pulled out: free, when nobody has it from here and none of its disks is mounted, open in a
+# program or used in another way, in any space of this machine; used, when one is; lent; or gone, when it is not where it was.
+work_free() {
+  [ $# -eq 1 ] && is_name "$1" || no "that is not the name of a device"
+  set_up_to lend
+  work_of "$1"
+  [ "$s" = storage ] || no "that is no storage"
+  [ ! -f "$run/working/$1" ] || { echo lent; return 0; }
+  is_there "$which" || { echo gone; return 0; }
+  ! at_work_on "$bus" || { echo lent; return 0; }
+  [ ! -e "$drivers/$bus" ] || { echo used; return 0; }
+  real=$(readlink -f "$sys/bus/usb/devices/$bus") || { echo gone; return 0; }
+  everywhere=yes
+  if used_here "$real"; then echo used; else echo free; fi
+}
+
+# The same, said when whoever is at this machine takes it for themselves; and from then on the desktop here shows it to them.
+work_show() {
+  said=$(work_free "$@")
+  case "$said" in free|used|gone) ;; *) echo "$said"; return 0 ;; esac
+  if [ ! -e "$shown/$1" ]; then
+    mkdir -p "$shown"
+    : > "$shown/$1"
+    hangs_where "$1"
+    looked_at_anew "$hangs"
+  fi
+  echo "$said"
+}
+
+# And it is the house's again, and hidden, as soon as nobody here has it open: ok, or used and it is asked for later.
+work_hide() {
+  [ $# -eq 1 ] && is_name "$1" || no "that is not the name of a device"
+  set_up_to lend
+  work_of "$1"
+  [ -e "$shown/$1" ] || { echo ok; return 0; }
+  hangs_where "$1"
+  if [ -n "$hangs" ] && used_here "$hangs"; then echo used; return 0; fi
+  rm -f "${shown:?}/$1"
+  looked_at_anew "$hangs"
+  echo ok
+}
+
+add_work() { # <name> storage <maker:product> [any] [slot <number>] [part <number>], or <name> scanner <maker:product>
+  sort=$2
+  name=$1; ids_said=${3:-}; how=known; slot_said=0; part_said=0; used=
+  [ $# -ge 3 ] || no "$work_usage"
+  shift 3
+  if [ "$sort" = storage ]; then
+    if [ "${1:-}" = any ]; then how=any; shift; fi
+    if [ "${1:-}" = slot ]; then case "${2:-}" in [1-9]|[1-9][0-9]) slot_said=$2; shift 2 ;; esac; fi
+    if [ "${1:-}" = part ]; then case "${2:-}" in [1-9]|[1-9][0-9]) part_said=$2; shift 2 ;; esac; fi
+  fi
+  [ $# -eq 0 ] || no "$work_usage"
+  set -- "$name" "$sort" "$ids_said"
+  is_name "$1" || no "a device's name is a small word of letters, digits and dashes, from 2 to 31 of them, such as stick"
+  is_id "$3" || no "a USB device is found by its maker and product, as lsusb shows them: 1d6b:0002"
+  root_alone "$list" || no "there is no list here that root alone writes: devices.sh setup first"
+  if ! made_with || ! seen_of "$sort" || [ "$seen" != yes ]; then
+    locked
+    ends=$(( $(date +%s) + patience ))
+    closed_here "$sort" || no "$why"
+  fi
+  [ -d "$run/working" ] || locked
+  n=0; bus=
+  for b in $(all_of "$3"); do bus=$b; n=$((n + 1)); done
+  [ $n -ge 1 ] || no "it is not plugged in now: where it is plugged in is a part of what is written down"
+  [ $n -eq 1 ] || no "two devices here have that maker and product, and this does not guess which of them is meant: pull the other one out while this is set up. After that they are told apart"
+  usb_known_as "$bus" || no "the system does not say what it is and where it is plugged in, in a way by which it could be told from another later; so it is not lent"
+  if [ "$slot_said$part_said" = 00 ]; then written=${known%/*}/0; else written=${known%/*}/$slot_said.$part_said; fi
+  for f_other in "$list"/*; do
+    [ -f "$f_other" ] && [ "$f_other" != "$list/$1" ] || continue
+    s=; which=; rest=
+    read -r s which rest < "$f_other" || true
+    [ "$s:$which" != "$sort:$written" ] || no "this machine lends that already, under the name ${f_other##*/}; stop that first"
+    [ "$s:$which" != "usb:$3" ] || no "this machine lends that device already as the USB device that it is, under the name ${f_other##*/}; stop that first"
+  done
+  # Said now, to whoever sets it up, and not only when somebody asks for it.
+  real=$(readlink -f "$sys/bus/usb/devices/$bus") || no "it is not plugged in now"
+  if [ "$sort" = storage ]; then
+    if used_here "$real"; then
+      # That it is in use only now goes with the answer, and whoever sets it up is told once: it is lent as soon as nobody has it open.
+      case "$why" in *"that is not lent") echo "hermod: it is not lent for as long as it is so: $why" >&2 ;; *) used=" used" ;; esac
+    elif [ -z "$names" ]; then no "that is no storage: the system finds no disk in it"
+    else
+      # What is on it may be another card by the time that it is lent. So it is said, and only what root has to say is refused.
+      seen_on=$( ( files_on "$real" "$how" "$slot_said" "$part_said" ) 2>&1 ) || case "$seen_on" in *"$lent_only_when_said"|*"which is meant was not said: "*) no "${seen_on#hermod: }" ;; *) echo "$seen_on" >&2 ;; esac
+    fi
+  else
+    # The rules by which a scanner is given to its group may have come only now, with what was brought: they are asked for this one.
+    "$udevadm" control --reload >/dev/null 2>&1 9>&- || true
+    timeout -k 1 5 "$udevadm" trigger --action=change "$sys/bus/usb/devices/$bus" >/dev/null 2>&1 9>&- || true
+    timeout -k 1 6 "$udevadm" settle -t 5 >/dev/null 2>&1 9>&- || true
+    knows_scanner "$mark"
+  fi
+  if [ "$how" = any ]; then printf '%s %s any\n' "$sort" "$written"; else printf '%s %s\n' "$sort" "$written"; fi > "$list/.$1.new"
+  chmod 600 "$list/.$1.new" # a serial number is in it, which is nobody's to read here
+  mv -f "$list/.$1.new" "$list/$1"
+  rm -f "$list/.$1.before"
+  # What somebody here has open now stays there for them until they let it go.
+  rm -f "${shown:?}/$1"
+  [ -z "$used" ] || { root_place; mkdir -p "$shown"; : > "$shown/$1"; }
+  rules_by_the_list
+  [ "$sort" != storage ] || looked_at_anew "$real"
+  echo "ok $written$used"
+}
+work_usage="devices.sh add <name> storage <maker:product> [any] [slot <number>] [part <number>], or add <name> scanner <maker:product>"
+
+knows_scanner() { # refuses where SANE does not know the USB device as a scanner; asked in a unit as it is lent in: <which plugging-in>
+  node=$dev/bus/usb/$(printf '%03d/%03d' "${1%-*}" "${1#*-}")
+  [ -e "$node" ] || no "it is not plugged in now"
+  [ -e "$seats" ] || mkdir -m 711 "$seats"
+  root_alone "$seats" && [ -d "$seats" ] || no "$seats is not root's alone"
+  n=$(digits); unit=hermod-try-$n; memory=1G; tasks=64; lasts=60; waits=--wait; stops=3; speaks="AF_UNIX AF_NETLINK"; group=
+  ! getent group scanner >/dev/null 2>&1 || group=scanner
+  box=$(mktemp -d "$seats/$n.XXXXXXXXXX" 2>/dev/null) && mkdir "$box/root" || no "the place to ask what it is could not be made"
+  t=60; ended=0
+  boxed -p "BindPaths=$node" -p "DeviceAllow=$node rw" -p "BindReadOnlyPaths=-$sane:/etc/sane.d -/etc/hp" /usr/bin/perl /lent.pl knows "/dev/bus/usb/${node#"$dev/bus/usb/"}" || ended=$?
+  timeout -k 1 5 "$systemctl" stop "$unit.service" >/dev/null 2>&1 || true
+  rm -rf --one-file-system "$box"
+  case "$ended" in
+    0|40) ;;
+    41) no "the programs for scanners here (SANE) do not know it as a scanner" ;;
+    42) no "the system lets the programs for scanners here not open it: its rules do not know it as a scanner. Plug it out and in again, and say this once more" ;;
+    *) no "whether it is a scanner could not be asked here" ;;
+  esac
+}
+
 # ── at the machine that borrows ──
 
 # The drivers that take what is taken without more: storage, printers, sound. Pictures (06) have none in the kernel: a
@@ -1550,13 +2267,13 @@ root_place() {
 
 locked() { # one thing at a time, also for whoever runs the machine: a request that is at work is waited for
   [ -d "$run" ] || install -d -m 750 -o 0 -g "$account" "$run"
-  mkdir -p "$run/loaded" "$run/bound" "$run/taken" "$run/held" "$run/held-parts" "$run/seated" "$run/sensed"
+  mkdir -p "$run/loaded" "$run/bound" "$run/taken" "$run/held" "$run/held-parts" "$run/seated" "$run/sensed" "$run/working"
   root_place
   exec 9>"$run/own/lock"
   flock -w 30 9 || no "it is busy with what the service asked; try again in a moment"
 }
 
-end_all() { # every loan of a camera, or of a microphone: <which>. Fails where one of them could not be ended
+end_all() { # every loan of a camera, of a microphone, of storage or of a scanner: <which>. Fails where one of them could not be ended
   all_ended=yes
   for f in "$run"/sensed/*; do
     [ -f "$f" ] && is_name "${f##*/}" || continue
@@ -1566,6 +2283,14 @@ end_all() { # every loan of a camera, or of a microphone: <which>. Fails where o
     ends=$(( $(date +%s) + patience ))
     sense_ended "${f##*/}" || all_ended=
   done
+  for f in "$run"/working/*; do
+    [ -f "$f" ] && is_name "${f##*/}" || continue
+    u=
+    read -r u rest < "$f" || true
+    case "$1:$u" in storage:hermod-files-*|scanner:hermod-scan-*) ;; *) continue ;; esac
+    ends=$(( $(date +%s) + patience ))
+    work_ended "${f##*/}" || all_ended=
+  done
   [ -n "$all_ended" ]
 }
 
@@ -1573,7 +2298,7 @@ setup() {
   sort=usb
   case "${1:-}:$#" in
     lend:1|borrow:1) ;;
-    lend:2) case "$2" in usb|printer|speakers|screen|camera|microphone) sort=$2 ;; *) no "devices.sh setup lend, or devices.sh setup borrow [any]" ;; esac ;;
+    lend:2) case "$2" in usb|printer|speakers|screen|camera|microphone|storage|scanner) sort=$2 ;; *) no "devices.sh setup lend, or devices.sh setup borrow [any]" ;; esac ;;
     borrow:2) [ "$2" = any ] || no "devices.sh setup lend, or devices.sh setup borrow [any]" ;;
     *) no "devices.sh setup lend, or devices.sh setup borrow [any]" ;;
   esac
@@ -1583,8 +2308,9 @@ setup() {
   for needs in flock timeout head od awk stat readlink getent date cksum find; do command -v $needs >/dev/null 2>&1 || no "this machine has no $needs, which this needs"; done
   [ -x "$unshare" ] && [ -x "$setpriv" ] && [ -x "$ip" ] && [ -x "$systemd_run" ] || no "this machine lacks unshare, setpriv, ip or systemd-run, which this needs"
   # Before anything is brought or written down: whether what is to be closed off can be, here.
-  case "$sort" in camera|microphone)
-    made_with || no "whether a camera or a microphone can be closed off here cannot be tried, so none is lent: with what it would be tried cannot be told"
+  case "$sort" in camera|microphone|storage|scanner)
+    speaks_of "$sort"
+    made_with || no "whether $these can be closed off here cannot be tried, so none is lent: with what it would be tried cannot be told"
     ! root_alone "$list" || rm -f "$list/.closed-off-$sort" # what an earlier trial found does not hold any more, whatever comes of this one
     rm -f "$run/own/closed-off-$sort"
     t=30; came_out=0
@@ -1595,7 +2321,7 @@ setup() {
       # That it failed stays written down: root's look at what is lent now finds it, and ends that, also where this does not
       # get its turn to do so here.
       if [ $came_out -eq 1 ] && [ -d "$list" ] && root_alone "$list"; then ( umask 077; printf 'failed %s\n' "$with" > "$list/.closed-off-$sort" ); fi
-      [ ! -d "$run/sensed" ] || ( locked; end_all "$sort" ) || echo "hermod: a $sort of this machine may still be lent, for a few minutes at most" >&2
+      { [ ! -d "$run/sensed" ] && [ ! -d "$run/working" ]; } || ( locked; end_all "$sort" ) || echo "hermod: a $sort of this machine may still be lent, for a few minutes at most" >&2
       no "$refusal"
     fi ;;
   esac
@@ -1604,7 +2330,7 @@ setup() {
   if [ -e "$list" ] || [ -L "$list" ]; then { root_alone "$list" && [ -d "$list" ]; } || rm -rf "$list"; fi
   [ -d "$list" ] || mkdir -m 700 "$list" || no "$list cannot be made"
   root_alone "$list" || no "$list is not root's alone"
-  case "$sort" in camera|microphone)
+  case "$sort" in camera|microphone|storage|scanner)
     [ -d "$run" ] || install -d -m 750 -o 0 -g "$account" "$run"
     root_place
     keep_found "$sort" "$with" || no "what was found of the closing off could not be written down" ;;
@@ -1632,6 +2358,7 @@ setup() {
     screen) [ -x "$mpv" ] || bring="$bring mpv" ;;
     camera) [ -x "$ffmpeg" ] || bring="$bring ffmpeg" ;;
     microphone) [ -x "$arecord" ] || bring="$bring alsa-utils" ;;
+    scanner) [ -x "$scanimage" ] || bring="$bring sane-utils" ;;
   esac
   # By which whoever is logged in at the screen is told that one of these two is in use.
   case "$sort" in camera|microphone) [ -x "$notify_send" ] || bring="$bring libnotify-bin" ;; esac
@@ -1742,6 +2469,7 @@ add() {
     chmod 644 "$list/.$1.new"
     mv -f "$list/.$1.new" "$list/$1"
     rm -f "$list/.$1.before" # what a camera of that name was before is nothing to go back to
+    rules_by_the_list
     echo ok
     return 0
   fi
@@ -1787,16 +2515,26 @@ add() {
     echo "$2 $written" > "$list/.$1.new"
     chmod 600 "$list/.$1.new"
     mv -f "$list/.$1.new" "$list/$1"
+    rules_by_the_list
     echo "ok $written"
     return 0
   fi
+  case "${2:-}" in storage|scanner) add_work "$@"; return 0 ;; esac
   [ $# -eq 3 ] || [ $# -eq 4 ] || no "devices.sh add <name> usb <maker:product> [any]"
   is_name "$1" || no "a device's name is a small word of letters, digits and dashes, from 2 to 31 of them, such as reader"
-  [ "$2" = usb ] || no "root lends USB devices, speakers, a screen, a camera and a microphone here, and nothing else"
+  [ "$2" = usb ] || no "root lends USB devices, speakers, a screen, a camera, a microphone, storage and a scanner here, and nothing else"
   is_id "$3" || no "a USB device is found by its maker and product, as lsusb shows them: 1d6b:0002"
   how=known
   [ $# -eq 3 ] || { [ "$4" = any ] || no "devices.sh add <name> usb <maker:product> [any]"; how=any; }
   root_alone "$list" || no "there is no list here that root alone writes: devices.sh setup first"
+  # As the device that it is, or by what is done with it: whoever is given the one could else be in the way of the other.
+  for f in "$list"/*; do
+    [ -f "$f" ] && [ "$f" != "$list/$1" ] || continue
+    s=; which=
+    read -r s which rest < "$f" || true
+    case "$s" in storage|scanner) ;; *) continue ;; esac
+    [ "$(ids_in "$which")" != "$3" ] || no "this machine lends that device already by what is done with it, as $s, under the name ${f##*/}; stop that first"
+  done
   n=0; bus=
   for b in $(all_of "$3"); do bus=$b; n=$((n + 1)); done
   [ $n -le 1 ] || no "two devices here have that maker and product, and this does not guess which of them is meant"
@@ -1806,13 +2544,14 @@ add() {
   chmod 644 "$list/.$1.new"
   mv -f "$list/.$1.new" "$list/$1"
   rm -f "$list/.$1.before"
+  rules_by_the_list
   echo ok
 }
 
 try() { # for whoever puts a newer Hermod on the machine: the first loan after that does not wait for it then
   if root_alone "$list" && [ -f "$list/.lend" ]; then
     locked
-    for sort in camera microphone; do
+    for sort in camera microphone storage scanner; do
       lends=
       for f in "$list"/*; do
         s=
@@ -1831,10 +2570,16 @@ undo() {
   [ $# -eq 1 ] && is_name "$1" || no "that is not the name of a device"
   locked
   root_alone "$list" || no "there is no list here that root alone writes"
+  hangs_where "$1"; hung=$hangs
   # The list first: whatever then cannot be ended, nothing new is lent of what was refused.
   if [ -f "$list/.$1.before" ]; then mv -f "$list/.$1.before" "$list/$1"; else rm -f "$list/$1"; fi
+  rules_by_the_list # what is there again may be storage
+  hangs_where "$1"
   ends=$(( $(date +%s) + patience ))
   sense_ended "$1" || no "what is sent from it could not be ended"
+  ends=$(( $(date +%s) + patience ))
+  work_ended "$1" || no "what works with it could not be ended"
+  looked_at_anew "${hangs:-$hung}"
   echo ok
 }
 
@@ -1842,11 +2587,16 @@ drop() {
   [ $# -eq 1 ] && is_name "$1" || no "that is not the name of a device"
   locked
   back "$1"
+  hangs_where "$1"
   ! root_alone "$list" || rm -f "$list/$1" "$list/.$1.before" # before the rest: whatever then cannot be ended, nothing new is lent of it
+  rules_by_the_list # what the list does not say any more, no rule says, whatever then cannot be ended
   ends=$(( $(date +%s) + patience ))
   seat_ended "$1" || no "what plays or shows here could not be ended"
   ends=$(( $(date +%s) + patience ))
   sense_ended "$1" || no "what is sent from it could not be ended"
+  ends=$(( $(date +%s) + patience ))
+  work_ended "$1" || no "what works with it could not be ended"
+  looked_at_anew "${hangs:-$real}" # and so the desktop here has it back, at once
   quiet
   echo ok
 }
@@ -1889,17 +2639,24 @@ remove() {
     ends=$(( $(date +%s) + patience ))
     sense_ended "${f##*/}" || echo "hermod: what is sent from a camera or a microphone here could not be ended: ${f##*/}" >&2
   done
+  # And what works with storage or a scanner; what was mounted for that is mounted no more.
+  for f in "$run"/working/*; do
+    [ -f "$f" ] && is_name "${f##*/}" || continue
+    ends=$(( $(date +%s) + patience ))
+    work_ended "${f##*/}" || echo "hermod: what works with storage or a scanner here could not be ended: ${f##*/}" >&2
+  done
   # Whatever was written down of them: every unit of these names is asked for, and what is still there afterwards is said.
   # Where the system does not answer that, it is not known, and that is said too.
   still=; unknown=
-  its_units=$(timeout -k 1 10 "$systemctl" list-units --plain --no-legend --all 'hermod-see-*' 'hermod-hear-*' 'hermod-try-*' 'hermod-watch-*' 2>/dev/null) || unknown=yes
+  its_units=$(timeout -k 1 10 "$systemctl" list-units --plain --no-legend --all 'hermod-see-*' 'hermod-hear-*' 'hermod-try-*' 'hermod-watch-*' 'hermod-files-*' 'hermod-scan-*' 2>/dev/null) || unknown=yes
   for u in $(printf '%s\n' "$its_units" | awk '{ print $1 }'); do
-    case "$u" in hermod-see-*.service|hermod-hear-*.service|hermod-try-*.service|hermod-watch-*.service) ;; *) continue ;; esac
+    case "$u" in hermod-see-*.service|hermod-hear-*.service|hermod-try-*.service|hermod-watch-*.service|hermod-files-*.service|hermod-scan-*.service|hermod-files-*.socket|hermod-scan-*.socket) ;; *) continue ;; esac
     timeout -k 1 10 "$systemctl" stop "$u" >/dev/null 2>&1 || true
     ends=$(( $(date +%s) + patience ))
     says_state is-active "$u"
     case "$state" in inactive|failed|unknown) ;; *) still="$still $u" ;; esac
   done
+  stays=$(mounted_here "$seats/") # a stick that is mounted still: its folder is not touched, and it is said
   [ ! -d "$seats" ] || rmdir "$seats" 2>/dev/null || echo "hermod: something was put in $seats that this did not make, and stays until the machine starts again" >&2
   # The controller for borrowed devices listens again as it did, where it was somebody else's to say; but not while a
   # device is on it that this did not attach, or what came next would be listened to unread.
@@ -1918,6 +2675,11 @@ remove() {
   "$systemctl" disable --quiet --now hermod-devices.socket 2>/dev/null || true
   rm -f "$units/hermod-devices.socket" "$units/hermod-devices@.service" "$socket"
   "$systemctl" daemon-reload 2>/dev/null || true
+  hung=
+  for f in "$list"/*; do hangs_where "${f##*/}"; [ -z "$hangs" ] || hung="$hung $hangs"; done
+  for f in "$rules"/90-hermod-storage.rules "$rules_now"/00-hermod-lent-*.rules; do [ ! -e "$f" ] || rm -f "${f:?}"; done
+  "$udevadm" control --reload >/dev/null 2>&1 || true
+  for f in $hung; do looked_at_anew "$f"; done # the desktop here has its sticks back
   if [ -e "$rules/90-hermod-borrowed.rules" ]; then
     rm -f "$rules/90-hermod-borrowed.rules"
     "$udevadm" control --reload >/dev/null 2>&1 || true
@@ -1953,11 +2715,15 @@ remove() {
     rm -rf "$list"
   fi
   if [ -n "$still" ]; then # and what is written down of them stays, for the next time
-    echo "hermod: what sends from a camera or a microphone here could not be ended, and may still run. Say this again, or start the machine again:$still" >&2
+    echo "hermod: what sends from a camera or a microphone here could not be ended, and may still run, or what works with storage or a scanner. Say this again, or start the machine again:$still" >&2
+    exit 1
+  fi
+  if [ -n "$stays" ]; then
+    echo "hermod: storage that was lent is still mounted here: something of it could not be written yet. Say this again before it is pulled out, or start the machine again" >&2
     exit 1
   fi
   if [ -n "$unknown" ]; then
-    echo "hermod: the system did not answer whether anything still sends from a camera or a microphone here. Say this again, or start the machine again" >&2
+    echo "hermod: the system did not answer whether anything still sends from a camera or a microphone here, or works with storage or a scanner. Say this again, or start the machine again" >&2
     exit 1
   fi
   rm -rf "$run"
@@ -1979,15 +2745,17 @@ serve() {
   what=${1:-}
   [ $# -eq 0 ] || shift
   case "$what" in
-    usb-lend|usb-back|usb-take|usb-give|seat-lend|seat-back|sense-lend|sense-back) ;;
-    *) no "this does eight things, and that is none of them" ;;
+    usb-lend|usb-back|usb-take|usb-give|seat-lend|seat-back|sense-lend|sense-back|work-lend|work-back|work-free|work-show|work-hide) ;;
+    *) no "this does thirteen things, and that is none of them" ;;
   esac
   [ -d "$run" ] || install -d -m 750 -o 0 -g "$account" "$run"
-  mkdir -p "$run/loaded" "$run/bound" "$run/taken" "$run/held" "$run/held-parts" "$run/seated" "$run/sensed"
+  mkdir -p "$run/loaded" "$run/bound" "$run/taken" "$run/held" "$run/held-parts" "$run/seated" "$run/sensed" "$run/working"
   # One thing at a time, whoever asks. What is started from here does not hold this.
   root_place
   exec 9>"$run/own/lock"
-  flock -w 5 9 || no "it is busy with what it was asked before"
+  # That a camera or a microphone is let go waits longer than the rest for what was asked before it, such as a stick that is slow.
+  case "$what" in sense-back) w=12 ;; *) w=5 ;; esac
+  flock -w $w 9 || no "it is busy with what it was asked before"
   case "$what" in
     usb-lend) usb_lend "$@" ;;
     usb-back) usb_back "$@" ;;
@@ -1997,6 +2765,11 @@ serve() {
     seat-back) seat_back "$@" ;;
     sense-lend) sense_lend "$@" ;;
     sense-back) sense_back "$@" ;;
+    work-lend) work_lend "$@" ;;
+    work-back) work_back "$@" ;;
+    work-free) work_free "$@" ;;
+    work-show) work_show "$@" ;;
+    work-hide) work_hide "$@" ;;
   esac
 }
 
@@ -2011,5 +2784,5 @@ case "${1:-}" in
   watch) shift; watch "$@" ;;
   remove) remove ;;
   serve) serve ;;
-  *) no "setup lend [usb|printer|speakers|screen|camera|microphone], setup borrow [any], add <name> usb <maker:product> [any], add <name> speakers, add <name> screen, add <name> camera <video device>, add <name> microphone <sound card>, undo <name>, try, drop <name>, remove; or serve and watch, as the system starts it" ;;
+  *) no "setup lend [usb|printer|speakers|screen|camera|microphone|storage|scanner], setup borrow [any], add <name> usb <maker:product> [any], add <name> speakers, add <name> screen, add <name> camera <video device>, add <name> microphone <sound card>, add <name> storage <maker:product> [any] [slot <number>] [part <number>], add <name> scanner <maker:product>, undo <name>, try, drop <name>, remove; or serve and watch, as the system starts it" ;;
 esac

@@ -47,7 +47,7 @@ problem in it. These are the words it uses:
 | **owner**, **manage** | Everything has an owner: the house, or a person. The owner can let somebody manage a thing, which means giving others the use of it. An admin manages the things of the house. |
 | **private data** | Data of one person, whoever owns the machine it is on. |
 | **lend** | A machine lends something when it makes it available to the others in the house: a graphics card, an AI model, disk space, a device. |
-| **device** | Something attached to a machine that it lends under a name: a printer, its speakers, its screen, or what is plugged into a USB port. Lending one for a time is called a loan. A camera or a microphone is lent too, but as the private data of one person. |
+| **device** | Something attached to a machine that it lends under a name: a printer, its speakers, its screen, the files on a USB stick, a scanner, or another thing that is plugged into a USB port. Lending one for a time is called a loan. A camera or a microphone is lent too, but as the private data of one person. |
 | **digits**, **confirm** | Sixteen characters that stand for a person's key, for saying whom you mean where a name is not enough. The house confirms a person when it says with its own key who they are, once: after they answered a code on the screen with their phone or at their computer, or typed their account and PIN at the computer that has the key of the house. Only a confirmed person can be given a camera or a microphone. |
 | **announcement** | A signed message in which a machine says what it lends, and whether that is free. |
 | **the check** | What the machine that is asked to do something does with every request before anything else: it checks who sent it, that it is meant for this machine, that it is new, and that a grant allows it. In the code it is called the door. |
@@ -102,17 +102,42 @@ Security problems include:
   house, does not include it. In scope: anything that lets somebody else use a device; that reaches it through
   somebody else's loan; that keeps it after "mine" was said at its machine, after its time was over, or after the grant
   ended; or that gets two people the same device at once.
-- **More as root, for devices, than these few things.** Where a machine lends its speakers, its screen or a USB device,
-  or borrows USB devices, a second helper script, `devices.sh`, stands beside the service. The system starts it as root
-  for one request from the service, as it does `upkeep.sh`. It starts and ends what plays or shows in the session of
-  whoever is logged in at that machine's screen. It hands a USB device over to the machine that borrows it, and takes
-  it back. On a machine that borrows, it attaches the device and lets the system use it. For a camera or a microphone
-  it starts and ends a closed-off service that reads that one device, tries beforehand whether such a service is
-  really closed off on that machine, and keeps a second one running that tells whoever is at the machine. Which devices it may lend it
-  reads from a list that only root can write. It is sent one line: a fixed word for what to do, then names, numbers or
-  the place of a loan's connection, each of which it checks; never a command. A machine
-  that lends only a printer has no such helper. In scope: anything that makes it do something else, act on a device
-  that root did not put on its list, or answer anybody but the service's account.
+- **More as root, for devices, than these few things.** Where a machine lends its speakers, its screen, a USB device,
+  what is on a stick, a scanner, a camera or a microphone, or borrows USB devices, a second helper script stands beside
+  the service. The system starts it as root for one request from the service, as it does `upkeep.sh`. It is sent one
+  line: a fixed word for what to do, then names, numbers or the place of a loan's connection, each of which it checks;
+  never a command. Which devices it may lend it reads from a list that only root can write. A machine that lends only a
+  printer has no such helper. What it does depends on the system:
+  - **On Linux** it is `devices.sh`. It starts and ends what plays or shows in the session of whoever is logged in at
+    that machine's screen. It hands a USB device over to the machine that borrows it, and takes it back. On a machine
+    that borrows, it attaches the device and lets the system use it. For storage it opens the file system of that one
+    device for the time of a loan. For storage, a scanner, a camera or a microphone it starts and ends a closed-off
+    service that uses that one device, and tries beforehand whether such a service is really closed off on that machine.
+    For a camera or a microphone it also keeps a second service running that tells whoever is at the machine.
+  - **On a Mac** it is `devices-mac.pl`. It is there only where the Mac lends its speakers, its screen, a camera or a
+    microphone. It starts and ends what plays or shows in the session of whoever is at the screen. For a camera or a
+    microphone it starts and ends there a program of Hermod's own, `Hermod.app`, which `INSTALL.md` calls Hermod's
+    helper, and when a camera is set up it has macOS ask that person. It never runs `Hermod.app` as root. Whatever
+    Hermod runs as root on a Mac, this script and those that install and remove Hermod, it takes from the system's own
+    folders and Hermod's, and never from Homebrew's, which one person's account can change. Where Hermod brought no Java
+    of its own, it follows the Mac's Java to where it really lies, and runs it as root only if root alone can change it.
+
+  In scope: anything that makes it do something else, act on a device that root did not put on its list, or answer
+  anybody but the service's account.
+- **What somebody borrowed, for another account of the same computer.** What a person borrows is reached by the account
+  from which they borrowed it, and by no other account of that computer but root and the Hermod service. This holds on
+  Linux and on a Mac, with two exceptions: a USB device that is borrowed as a whole, and on a Mac the account that
+  Homebrew belongs to and the other admins, who can exchange the program that carries the loan (see "Devices" below). In
+  scope: any other account that prints, plays, reads or listens through somebody's loan.
+- **More of a stick than was lent, or anything beside it.** Storage and a scanner are lent by what is done with them:
+  the machine that they are plugged into does it, and only files, or a picture, cross. Whoever was given a stick to read
+  can see and copy all that is on it, and write nothing. To copy to it takes a grant that says so, and even then nothing
+  that is there is changed or deleted. In scope: anything by which a borrower reads a file of that machine that is not
+  on the stick, whatever path they ask for and whatever links are on it; writes with a grant that is for reading, or
+  writes over something; uses a USB device other than the scanner that was set up; or has one stick lent as a USB device
+  and by its files at once, or while somebody at that machine is using it. In scope too: an account of that machine that
+  sees what is on the stick because it is lent; and the name of a file or folder on it in a log, an announcement, a
+  total, or anywhere but in the connection between the two machines of the loan.
 - **Seeing or hearing through a camera or a microphone without its owner having meant exactly that.** A camera or a
   microphone belongs to one person. It opens only by that person's own signature on a grant that names that one
   camera, for one person whom the house has confirmed, to read, within the time that the grant says. In scope:
@@ -122,10 +147,12 @@ Security problems include:
   neither its owner nor using it that it exists, or that it is in use.
 - **A camera that is on while the person at the machine is not told, or cannot end it.** Whoever is logged in at the
   machine's own screen or text console is told while a camera or microphone of that machine is on, and so is whoever
-  logs in later; where Hermod cannot tell whether they would see it, nothing is lent. "Mine", said at that machine,
-  ends it at once, and it stays off until the same account or root releases it there. In scope: a loan during which
-  such a person is not told; one that goes on after "mine"; a "mine" that anybody else lifts, or that is lifted from
-  another machine.
+  logs in later; where Hermod cannot tell whether they would see it, nothing is lent. "Mine", said at that machine, ends
+  it at once, and it stays off until the same account or root releases it there. In scope: a loan during which such a
+  person is not told; one that goes on after "mine"; a "mine" that anybody else lifts, or that is lifted from another
+  machine. On a Mac also: a camera or a microphone that is lent while its owner's account is not the one at the screen,
+  or while the notice is covered or missing on one of its displays; and anything of Hermod that holds one when nobody is
+  looking or listening, or after a loan has ended.
 - **A name that leads to another person.** A grant to one person says what its signer read that person to be called,
   and counts only while the list of the machine that looks calls them so. A person is confirmed only with the
   passphrase of the house, and only after one of three things: their own key has answered a code that only the
@@ -159,6 +186,18 @@ These are the rules that Hermod's security is built on.
 
 These are the limits of what Hermod protects: what others can see or do in spite of it.
 
+- **The programs that Hermod brings along** (the Java that it runs on, the message server, restic and Syncthing) are
+  not brought up to date by the system's own updates. The Java gets its security fixes only when a newer Hermod is
+  installed on the machine, or when `scripts/fetch-java.sh` names a newer version, is run again and the machine is
+  installed anew. A machine that was installed with `--runtime none` runs Hermod on its own Java instead.
+  The native program (`--native`) has parts of Java inside it, and gets their fixes only with a newer Hermod.
+- **Who made the native program that you download.** The file beside a release on GitHub is built by GitHub from the
+  released source, and its SHA-256 (a checksum) lies beside it. The checksum shows that the file arrived whole and is
+  the one that lies there. It does not show who put it there, because both come from the same place. Whoever takes the
+  file believes GitHub, and those who may publish in this repository. Whoever does not want to, builds it:
+  `./scripts/build-native.sh`, which checks what it downloads (GraalVM) against a checksum that is in the source. (An
+  install also looks from which source the program says it was made. That keeps an old one from being taken for the
+  present one; it is no protection against somebody who made another program on purpose.)
 - **Messages are signed, not encrypted.** Whoever runs the message server (the NATS server) can read what passes through
   it, and can drop it. Securing the connection (TLS, credentials, NATS subject permissions) is the job of whoever sets
   up the house.
@@ -218,8 +257,60 @@ These are the limits of what Hermod protects: what others can see or do in spite
     fault in that person's session. Give a screen only to somebody whom you would let play a video file on that machine.
   - While something is shown, that screen does not lock, so the desktop of whoever is logged in stays open that long.
   - A printer prints what it is sent, as it would for anybody at its machine.
-  - A storage device that is borrowed is read by the borrowing machine like any stick that somebody plugs into it. Once
-    let in, it is that machine's: its desktop may open it for whoever sits at the screen, not only for the borrower.
+  - **A Mac is weaker here than a Linux machine, in these ways:**
+    - What makes the connection of a loan (`socat` and `openssl`), and what plays and shows (`mpv`, `ffmpeg`), is
+      Homebrew's. Whoever can write in Homebrew's folder, which is the account that it belongs to and every admin of
+      that Mac, can put something else in its place. That then runs in the Hermod service's account, with the keys of
+      the house's machine, and in the session of whoever is at the screen, and can reach what others have borrowed
+      there. So a harmful program in that one account reaches further than it would on Linux, where root alone can
+      change these programs. It does not become root by it. When the Mac is set up, and again at each loan, Hermod looks
+      at the account and at Homebrew's folder: at the folder itself, at those of its programs and libraries, and at each
+      program that it runs. It refuses where that account is no admin, and where somebody else than the admins could
+      write in one of these. It does not look at each library. On a Mac that was set up neither to lend nor to borrow,
+      Hermod runs nothing of Homebrew's.
+    - These programs are brought up to date when somebody runs `brew upgrade`, and not with the Mac's own updates.
+    - What plays or shows has all the rights of the person at the screen. On Linux it is also kept from gaining more,
+      and its memory is limited. A Mac has a way to shut a program in (`sandbox-exec`), which its makers call out of
+      date and advise against. A player runs in it without network and without writing files, but whether it then still
+      reaches the screen and the sound has not been tried, so this version does not use it.
+    - `sudo` on a Mac looks for a command in the folders of whoever types it first. If Homebrew is on the Mac, type the
+      whole path with `sudo`, as in `sudo /opt/hermod/bin/hermod`.
+    - Any program that runs as the person at the screen can end what plays or shows there, or put itself in its place
+      while a loan begins, and would then receive what is sent. That is so on Linux too.
+    - The firewall of a Mac lets in by program. Where it is on, Hermod has it let in `socat`, which then holds for
+      whatever somebody on that Mac starts `socat` for, and not only for loans.
+  - Whoever was given a stick to read can copy all that is on it, also what is hidden, and what a desktop moved into the
+    stick's own trash folder and did not delete. Whoever may copy to it can fill it up.
+  - A stick that a machine lends by its files is read by that machine's own system (its kernel), as when somebody
+    plugs it in and opens it. A stick can be made to attack a fault there, and while it is lent, whoever borrows it
+    decides when it is opened: put in only sticks that you would open there by hand. So only FAT and exFAT are read
+    unless root says otherwise for that disk. Nothing on it is run. What reads the files is closed off from the
+    machine, so a fault in that reaches the stick and not the machine's files; it still speaks to the machine's
+    kernel, as every program does.
+  - With `--whatever-it-is`, the kernel's own complaints about a damaged disk can name files on it in the system's log.
+  - Whoever pulls a stick or a card out while somebody copies to it can damage what is on it, as with any stick. So that
+    nothing meant for one card is written to another that is pushed in after it, that machine asks the reader ten times
+    a second whether the card is there, stops the reader when it is not, and looks once more before it writes and before
+    it says that a file is there. Two cards would have to be exchanged within about a tenth of a second to get past
+    that.
+  - While somebody at that machine has said `hermod mine`, a stick that it lends is theirs like any stick: their desktop
+    can open it, and whoever sits there sees what others copied to it.
+  - A stick is known by its port, its maker, its model and its serial number, and says the last three itself. Another of
+    the same model that has no serial number of its own, in the same port, is taken for it. Of a card reader, whatever
+    card is in it is lent, with the permissions that were given for an earlier one.
+  - The machine that borrows never sees the stick, only files that its person asked for. What is in a file is whatever
+    somebody put there: open it as you would a file that somebody sends you.
+  - The account of the Hermod service at the machine that lends can ask for a stick or a scanner that was set up at any
+    time, for writing too. To set one up is to trust it, as with a camera.
+  - A scanner scans what lies on its glass, and nobody at its machine is told but by its sound.
+  - What scans a page is a large program with a part for each make of scanner, and it reads what the scanner sends. It
+    is closed off like what reads a stick, but it sees which USB devices are plugged into that machine, by their names.
+  - Other accounts on the borrowing computer can see the command that a person types there, with the names in it, as
+    with any command. After a copy that was cut short because the stick was pulled out, a part of it can be left on the
+    stick, under a name that says so.
+  - A storage device that is borrowed as a USB device (`hermod use`) is read by the borrowing machine like any stick
+    that somebody plugs into it. Once let in, it is that machine's: its desktop may open it for whoever sits at the
+    screen, not only for the borrower.
   - With `--whatever-it-is`, said both where the machine was set up and by the person who borrows, a machine takes USB
     devices of other kinds too, and then trusts the lending machine as if somebody had plugged the device in by hand.
   - A program on the borrowing machine that lets in new USB devices by itself (USBGuard with such a policy, for one)
@@ -228,6 +319,41 @@ These are the limits of what Hermod protects: what others can see or do in spite
     administers either machine can see what goes through it. Whoever runs the message server sees who borrows which
     device and when, and nothing of what is printed, played or shown.
 - **A camera or a microphone.** What its owner trusts when one is set up, and what others can still learn:
+  - **A Mac is stronger here than a Linux machine in these ways:** its camera and its microphone are lent only while
+    their owner is logged in at the screen, and never with nobody there. macOS gives them to no program that this person
+    has not allowed, and shows a mark of its own while one is used. The notice and the camera are held by one program,
+    Hermod's helper: when that ends, both are gone.
+  - **And weaker in these:**
+    - On Linux, what reads the camera runs under an account that exists only meanwhile, and is closed off from the
+      machine. On a Mac it runs in the owner's own session, with the owner's rights, because macOS gives a camera to
+      nobody else. It has no code for a network and reads nothing that a borrower sends, but nothing outside it holds it
+      to that.
+    - What the owner allows, they allow to the helper, and any program that runs in their account can start it. Such a
+      program could look through the camera without a permission of its own, for five minutes at a time, and then begin
+      again. A notice is on the screen then too, which a click ends (`hermod mine` does not: it is no loan), and macOS
+      shows its mark. While another window lies over a notice, nothing is sent, and after two seconds the helper ends;
+      only the pointer may lie over it, and the lock and the screen saver while the screen is locked. Other programs
+      cannot put parts of their own into the helper: it is signed so that macOS refuses that. The helper is root's to
+      change, and nobody else's; in a folder of your own, where you try it by hand, it is yours.
+    - The same holds for a recording of the screen, and there no notice of Hermod's is shown, only the mark of macOS: a
+      program that runs in the account of somebody who allowed it can use the helper to see their screen and hear what
+      plays. Whoever does not send their screen need not allow it.
+    - What makes the connection of a loan is Homebrew's (see "Devices" above), and runs in the account of the Hermod
+      service. Whoever can change Homebrew's programs on that Mac can do whatever that account can. So they can see and
+      hear what is lent, and they can ask for the camera or the microphone themselves whenever its owner is at the
+      screen, with the notice showing.
+    - Which account of the Mac is the owner's is said by whoever sets it up, and Hermod cannot check it.
+    - On a locked Mac the notice is under the lock or the screen saver, as on Linux. A microphone has no light.
+    - Whoever holds a permission can tell from a refusal whether the owner is logged in at that Mac at that moment.
+    - **A camera that is lent goes on being lent when another program begins to use it.** On Linux only one of the two
+      can have it. On a Mac both can, and macOS does not tell Hermod: on a real Mac the helper went on sending from the
+      camera while a video call used it too. So whoever has the camera then sees what it sees during the call. What
+      tells the person is the notice, and a click on it ends the loan. Hermod asks macOS when a loan begins, and goes on
+      asking; where macOS says that another program uses the device, or answers with an error, it is not lent, or the
+      loan ends. That is no promise that macOS says so. For a microphone macOS has a way to say so from version 14.2 on,
+      which was not tried with a real one.
+    - The other accounts of that Mac can see in the list of running programs that something is lent, and not what, under
+      which name or to whom.
   - Root on the machine can use the camera without Hermod. The account of the Hermod service there can open a camera
     that was set up for lending, at any time. To set one up is to trust both. Root on a machine where a person's key
     lies can sign as that person.
