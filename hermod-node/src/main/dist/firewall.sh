@@ -24,10 +24,19 @@ remove() {
 
 case "${1:-}" in
   add)
-    address=$2; port=$3; shift 3
+    addresses=$2; port=$3; shift 3
+    case "$port" in ""|*[!0-9]*) echo "hermod: that is no port: $port" >&2; exit 2 ;; esac
+    case "$addresses" in ""|,*|*,|*,,*|*[!0-9.,]*) echo "hermod: that is no address: $addresses" >&2; exit 2 ;; esac
+    primary=${addresses%%,*}
+    for other in "$@"; do case "$other" in ""|*[!0-9.]*) echo "hermod: that is no address: $other" >&2; exit 2 ;; esac; done
     remove hermod
-    ufw allow proto tcp to "$address" port "$port" comment hermod >/dev/null
-    for other in "$@"; do ufw allow proto tcp from "$other" to "$address" port $((port + 2000)) comment hermod >/dev/null; done
+    old_ifs=$IFS; IFS=,
+    for address in $addresses; do
+      IFS=$old_ifs
+      ufw allow proto tcp to "$address" port "$port" comment hermod >/dev/null
+    done
+    IFS=$old_ifs
+    for other in "$@"; do ufw allow proto tcp from "$other" to "$primary" port $((port + 2000)) comment hermod >/dev/null; done
     ufw status | grep -F '# hermod' || echo "hermod: the rules are in, and ufw is not switched on"
     ;;
   page|space|folders)
@@ -39,13 +48,18 @@ case "${1:-}" in
   no-page) remove hermod-page ;;
   no-space) remove hermod-space ;;
   devices)
-    # The ports at which the ways of the devices that it lends wait, at the one address that the others reach it at: a
+    # The ports at which the ways of the devices that it lends wait, at the address(es) that the others reach it at: a
     # way lets in nobody but the other machine of its loan, and nothing waits at them while nothing is lent.
-    address=$2; first=$3; last=$4
-    case "$address" in ""|*[!0-9.]*) echo "hermod: that is no address: $address" >&2; exit 2 ;; esac
+    addresses=$2; first=$3; last=$4
+    case "$addresses" in ""|,*|*,|*,,*|*[!0-9.,]*) echo "hermod: that is no address: $addresses" >&2; exit 2 ;; esac
     for n in "$first" "$last"; do case "$n" in ""|*[!0-9]*) echo "hermod: that is no port: $n" >&2; exit 2 ;; esac; done
     remove hermod-devices
-    ufw allow proto tcp to "$address" port "$first:$last" comment hermod-devices >/dev/null
+    old_ifs=$IFS; IFS=,
+    for address in $addresses; do
+      IFS=$old_ifs
+      ufw allow proto tcp to "$address" port "$first:$last" comment hermod-devices >/dev/null
+    done
+    IFS=$old_ifs
     ufw status | grep -F "# hermod-devices" || echo "hermod: the rule is in, and ufw is not switched on"
     ;;
   no-folders) remove hermod-folders ;;

@@ -139,6 +139,8 @@ final class House: ObservableObject {
     private var shown = 0
     private var scanFor: ((String) -> Void)?
     private let signs = Saying()
+    /// Last reachable page base URL in this session, so navigation does not re-probe a blackholed network.
+    private var lastEndpoint: String?
     /// Lending this phone's own model: whether its person switched it on, what it lends, and how that goes.
     private var lends = false
     private var isOnScreen = true
@@ -188,22 +190,38 @@ final class House: ObservableObject {
     private var authority: Data? { kept.data(forKey: "authority") }
     private var fromWords: Bool { kept.bool(forKey: "fromWords") }
 
+    private var endpoints: [Endpoint] {
+        let saved = Endpoint.companion.fromKept(text: kept.string(forKey: "endpoints") ?? "")
+        if !saved.isEmpty { return saved }
+        return base.isEmpty ? [] : [Endpoint(base: base, authorityBase64: authority?.base64EncodedString())]
+    }
+
     private func keep(_ who: Identity, _ base: String, _ authority: Data?, fromWords: Bool) {
         Keys.keep()
         kept.set(who.kept(), forKey: "who"); kept.set(base, forKey: "base"); kept.set(false, forKey: "known"); kept.set(fromWords, forKey: "fromWords")
+        kept.removeObject(forKey: "endpoints")
+        lastEndpoint = nil
         if let authority { kept.set(authority, forKey: "authority") } else { kept.removeObject(forKey: "authority") }
     }
 
     private func forget() {
         Keys.forget()
         Knows.forget()
-        for name in ["who", "base", "authority", "known", "fromWords"] { kept.removeObject(forKey: name) }
+        for name in ["who", "base", "authority", "endpoints", "known", "fromWords"] { kept.removeObject(forKey: name) }
         signs.last = ""
+        lastEndpoint = nil
         welcome()
     }
 
     private func phone(_ who: Identity, _ key: PhoneKey) -> Phone {
-        let phone = HeldKt.phone(identity: who, key: key, transport: Page(base: base, authority: authority).transport, signs: signs)
+        let transport = HeldKt.failoverTransport(
+            endpoints: endpoints,
+            connect: { ep in Page(base: ep.base, authority: ep.authorityBase64.flatMap { Data(base64Encoded: $0) }, connectTimeout: self.endpoints.count > 1 ? 4.0 : nil).transport },
+            onUpdated: { fresh in self.kept.set(Endpoint.companion.kept(endpoints: fresh), forKey: "endpoints") },
+            preferredBase: lastEndpoint,
+            onReached: { ep in self.lastEndpoint = ep.base }
+        )
+        let phone = HeldKt.phone(identity: who, key: key, transport: transport, signs: signs)
         phone.waits = Waiting { text in DispatchQueue.main.async { self.waiting = text } }
         return phone
     }
@@ -211,7 +229,7 @@ final class House: ObservableObject {
     // ── the screens ──
 
     func begin() {
-        if kept.bool(forKey: "fresh") { Keys.forget(); Knows.forget(); for name in ["who", "base", "authority", "known", "fromWords"] { kept.removeObject(forKey: name) } } // as a phone that has never seen a house: for trying it
+        if kept.bool(forKey: "fresh") { Keys.forget(); Knows.forget(); for name in ["who", "base", "authority", "endpoints", "known", "fromWords"] { kept.removeObject(forKey: name) } } // as a phone that has never seen a house: for trying it
         if let link = kept.string(forKey: "link"), who == nil { handed(link); return } // handed over when it was started, as if it had been scanned
         guard let who, let key = Keys.held() else { welcome(); return }
         if kept.bool(forKey: "known") { house(who, key) } else { waiting(who, key) }

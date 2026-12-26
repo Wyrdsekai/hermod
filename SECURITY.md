@@ -200,7 +200,10 @@ These are the limits of what Hermod protects: what others can see or do in spite
   present one; it is no protection against somebody who made another program on purpose.)
 - **Messages are signed, not encrypted.** Whoever runs the message server (the NATS server) can read what passes through
   it, and can drop it. Securing the connection (TLS, credentials, NATS subject permissions) is the job of whoever sets
-  up the house.
+  up the house. When a carrier listens on more than one address (for example, at home and in Tailscale), Hermod
+  forwards the raw encrypted TLS connections from the extra addresses straight to the local message server, with limits
+  on open connections and idle time; the message server's own TLS and client-certificate check still decide who is let
+  in.
 - **The administrator of a machine.** Whoever administers a machine can see what runs on it.
 - **A stolen house key.** It cannot be revoked; the house has to be made again.
 - **The machine that serves the page.** The page for phones comes from a machine of the house. A phone's key cannot be
@@ -209,7 +212,9 @@ These are the limits of what Hermod protects: what others can see or do in spite
   The same goes for an impostor on the network, if the browser's warning about the certificate is waved away. To avoid
   that, let the phone trust the house's own certificate, which can vouch for that one address only, or serve the page
   under the machine's name in Tailscale (`hermod page --tailscale`), whose certificate a public authority signs, so that
-  no browser warns. That name is then in the public lists of certificates.
+  no browser warns. That name is then in the public lists of certificates. When the page is served at more than one
+  address, the full list of addresses (`ways`) is returned only to a phone that has signed its request (`me`), and never
+  on the unauthenticated `/about` endpoint.
 - **The machine that keeps backup copies.** Whoever administers it can delete or damage the copies. They cannot read
   them. That a copy is gone is noticed when the next one is made; damage is found within some weeks, because each weekly
   test reads back a part of everything. The administrator sees how much there is, when it came, and the names of the

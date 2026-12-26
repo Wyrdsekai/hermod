@@ -136,16 +136,17 @@ final class PageCertificate {
         var work = Files.createTempDirectory(dir, "making"); // for its owner only, like every temporary directory
         var fresh = work.resolve("fresh");
         try {
+            var hosts = List.of(host.split(","));
             var s = KeyStore.getInstance("PKCS12");
             if (again) try (InputStream in = Files.newInputStream(file)) { s.load(in, pass.toCharArray()); }
             else {
                 s.load(null, null);
                 var key = Certificates.key();
-                s.setKeyEntry("authority", key.getPrivate(), pass.toCharArray(), new Certificate[]{Certificates.authority(key, "CN=Hermod at " + host, host, 3650)});
+                s.setKeyEntry("authority", key.getPrivate(), pass.toCharArray(), new Certificate[]{Certificates.authority(key, authorityName(host), hosts, 3650)});
             }
             var authority = (X509Certificate) s.getCertificate("authority");
             var key = Certificates.key();
-            var leaf = Certificates.server(key.getPublic(), named(host), host, authority, (java.security.PrivateKey) s.getKey("authority", pass.toCharArray()), DAYS);
+            var leaf = Certificates.server(key.getPublic(), named(host), hosts, authority, (java.security.PrivateKey) s.getKey("authority", pass.toCharArray()), DAYS);
             s.setKeyEntry("page", key.getPrivate(), pass.toCharArray(), new Certificate[]{leaf, authority});
             var out = new ByteArrayOutputStream();
             s.store(out, pass.toCharArray());
@@ -171,15 +172,17 @@ final class PageCertificate {
         try (InputStream in = Files.newInputStream(file)) {
             var s = KeyStore.getInstance("PKCS12");
             s.load(in, Files.readString(secret).strip().toCharArray());
-            return s.getCertificate("authority") instanceof X509Certificate a && s.containsAlias("page") && a.getSubjectX500Principal().getName().equals("CN=Hermod at " + host)
+            return s.getCertificate("authority") instanceof X509Certificate a && s.containsAlias("page") && a.getSubjectX500Principal().getName().equals(authorityName(host))
                 && a.getNotAfter().after(Date.from(Instant.now().plus(Duration.ofDays(DAYS))));
         } catch (GeneralSecurityException e) {
             return false;
         }
     }
 
-    /** With spaces in it, or it would be taken for a name that the authority may not vouch for. */
-    private static String named(String host) { return "CN=Page at " + host; }
+    /** With spaces in it, or it would be taken for a name that the authority may not vouch for. Commas would start a second RDN in X.500. */
+    private static String named(String host) { return "CN=Page at " + host.replace(',', ' '); }
+
+    private static String authorityName(String host) { return "CN=Hermod at " + host.replace(',', ' '); }
 
     /** The authority as a file that a phone takes. */
     byte[] forPhones() throws IOException {

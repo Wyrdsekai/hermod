@@ -20,7 +20,9 @@ import javax.net.ssl.X509TrustManager
  * @param trust whom it believes there: [authority] for the certificate that a house makes for itself, or null for a
  *              name with a certificate that everybody believes
  */
-class HttpsTransport(base: String, private val trust: SSLSocketFactory? = null) : Transport {
+class HttpsTransport(base: String, private val trust: SSLSocketFactory? = null, private val connectTimeoutMs: Int = 10_000) : Transport {
+
+    constructor(base: String, trust: SSLSocketFactory?) : this(base, trust, 10_000)
 
     private val base = base.trimEnd('/').also { require(it.startsWith("https://")) { "a page is reached over https" } }
 
@@ -28,7 +30,7 @@ class HttpsTransport(base: String, private val trust: SSLSocketFactory? = null) 
         try {
             val c = URI(base + path).toURL().openConnection() as HttpsURLConnection
             if (trust != null) c.sslSocketFactory = trust
-            c.connectTimeout = 10_000
+            c.connectTimeout = connectTimeoutMs
             c.readTimeout = 40_000 // the machine holds a question for up to twenty seconds before it says "ask again"
             c.requestMethod = "POST"
             c.doOutput = true
@@ -123,6 +125,10 @@ class HttpsTransport(base: String, private val trust: SSLSocketFactory? = null) 
                 throw Unreachable("what that machine shows does not belong together", e)
             }
         }
+
+        /** Builds a transport for one [Endpoint], trusting either its pinned house authority or system CAs. */
+        fun forEndpoint(endpoint: Endpoint, connectTimeoutMs: Int = 5_000): HttpsTransport =
+            HttpsTransport(endpoint.base, endpoint.authorityBase64?.let { authority(Bytes.fromBase64(it)) }, connectTimeoutMs)
 
         /** What a certificate is known by: its SHA-256, in groups, for somebody to compare. */
         fun print(der: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256").digest(der).joinToString(":") { "%02x".format(it) }

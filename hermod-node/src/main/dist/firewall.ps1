@@ -23,9 +23,10 @@ switch -Regex ($what) {
     '^add$' {
         if ($args.Count -lt 3) { No "firewall.ps1 add <address> <port> [others]" }
         $port = [int]$args[2]
+        $addresses = $args[1] -split ','
         Gone "hermod"
-        Open "hermod" "hermod: messages of the house" $args[1] $port $null
-        for ($i = 3; $i -lt $args.Count; $i++) { Open "hermod" "hermod: another carrier of the house" $args[1] ($port + 2000) $args[$i] }
+        foreach ($a in $addresses) { Open "hermod" "hermod: messages of the house" $a $port $null }
+        for ($i = 3; $i -lt $args.Count; $i++) { Open "hermod" "hermod: another carrier of the house" $addresses[0] ($port + 2000) $args[$i] }
         Said "hermod"
     }
     '^(page|space|folders)$' {

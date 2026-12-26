@@ -267,6 +267,16 @@ final class Pipes {
         return !address.equals("0.0.0.0") && !address.startsWith("127.");
     }
 
+    /** One to four distinct reachable IPv4 addresses separated by commas, such as {@code 10.0.0.2,100.64.0.2}. */
+    static boolean isReachableList(String addresses) {
+        if (addresses == null || addresses.isEmpty()) return false;
+        var parts = addresses.split(",", -1);
+        if (parts.length > 4) return false;
+        var seen = new java.util.HashSet<String>();
+        for (var p : parts) if (!isReachable(p) || !seen.add(p)) return false;
+        return true;
+    }
+
     static int port(int port) {
         if (port < 1 || port > 65535) throw new IllegalArgumentException("that is not a port");
         return port;

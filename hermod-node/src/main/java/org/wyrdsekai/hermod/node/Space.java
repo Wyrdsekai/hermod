@@ -74,6 +74,7 @@ final class Space implements AutoCloseable {
     private final Rights rights;
     private final Clock clock;
     private final TlsServer https;
+    private final List<Forwarder> forwarders = new ArrayList<>();
     private final Map<String, Pass> passes = new HashMap<>();
     private final Map<String, Long> kept = new TreeMap<>();
     private final Map<String, Long> coming = new HashMap<>();
@@ -97,7 +98,11 @@ final class Space implements AutoCloseable {
                 kept.put(p.getFileName().toString(), size(p));
             }
         }
-        https = new TlsServer("hermod-space", address, port, certificate.context(), this::serve);
+        var addresses = List.of(address.split(","));
+        https = new TlsServer("hermod-space", addresses.get(0), port, certificate.context(), this::serve);
+        for (int i = 1; i < addresses.size(); i++) {
+            forwarders.add(new Forwarder(addresses.get(i) + ":" + https.port(), addresses.get(0) + ":" + https.port()));
+        }
     }
 
     int port() { return https.port(); }
@@ -422,5 +427,9 @@ final class Space implements AutoCloseable {
     }
 
     @Override
-    public void close() { https.close(); }
+    public void close() {
+        forwarders.forEach(Forwarder::close);
+        forwarders.clear();
+        https.close();
+    }
 }

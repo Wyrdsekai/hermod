@@ -89,7 +89,7 @@ final class Borrowed implements AutoCloseable {
     record Had(String what, String machineId, String personId, Instant until, Path way, String takes, String account) {}
 
     /** What the machine that lends answered, as far as it is believed. Everything else in it is passed over. */
-    private record Answer(String certificate, String address, int port, Instant until, boolean once, Map<String, String> told) {}
+    private record Answer(String certificate, List<String> addresses, int port, Instant until, boolean once, Map<String, String> told) {}
 
     private final Path under;
     private final Path reached;
@@ -201,7 +201,8 @@ final class Borrowed implements AutoCloseable {
                 // What they had of it is ended here only now that the machine that lends has answered: it ended its own end when they asked anew.
                 if (held != null) { end(held); held = null; }
                 if (streams) place(socket.getParent());
-                way = Senses.isSense(Devices.sortOf(what)) || WorkCarrier.isWork(Devices.sortOf(what)) ? pipes.get().receive(keys, answer.address(), answer.port(), socket) : streams ? pipes.get().borrow(keys, answer.address(), answer.port(), answer.once(), socket) : pipes.get().borrow(keys, answer.address(), answer.port(), answer.once());
+                var chosen = Reachable.pick(answer.addresses(), answer.port());
+                way = Senses.isSense(Devices.sortOf(what)) || WorkCarrier.isWork(Devices.sortOf(what)) ? pipes.get().receive(keys, chosen, answer.port(), socket) : streams ? pipes.get().borrow(keys, chosen, answer.port(), answer.once(), socket) : pipes.get().borrow(keys, chosen, answer.port(), answer.once());
                 begun = true;
                 carrier.borrow(what, socket, answer.told(), Map.copyOf(allowed), account);
                 b = new Borrow(what, machineId, personId, answer.until(), keys, way, socket, account, streams ? answer.told().get(word) : null, carrier, door, LoanKeys.read(answer.certificate()), new java.util.concurrent.atomic.AtomicReference<>(clock.instant()),
@@ -265,7 +266,16 @@ final class Borrowed implements AutoCloseable {
             if (!e.getValue().isTextual()) throw new IllegalArgumentException("what the carrier of the device said is not as it may be");
             told.put(e.getKey(), e.getValue().asText());
         }
-        return new Answer(a.path("certificate").isTextual() ? a.path("certificate").asText() : null, address, port.asInt(), ends, a.path("once").asBoolean(false), Devices.told(told));
+        var addresses = new ArrayList<String>();
+        addresses.add(address);
+        var more = a.path("addresses");
+        if (more.isArray()) {
+            for (var item : more) {
+                var extra = item.asText("");
+                if (Pipes.isReachable(extra) && !addresses.contains(extra) && addresses.size() < 4) addresses.add(extra);
+            }
+        }
+        return new Answer(a.path("certificate").isTextual() ? a.path("certificate").asText() : null, List.copyOf(addresses), port.asInt(), ends, a.path("once").asBoolean(false), Devices.told(told));
     }
 
     /**

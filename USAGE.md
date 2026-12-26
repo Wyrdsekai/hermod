@@ -20,7 +20,7 @@ program called `library`. `hermod help` lists every command with its options.
 - [A printer, a screen, speakers, a USB device](#a-printer-a-screen-speakers-a-usb-device)
 - [A USB stick or a scanner](#a-usb-stick-or-a-scanner)
 - [A camera or a microphone](#a-camera-or-a-microphone)
-- [Guests who are not at home](#guests-who-are-not-at-home)
+- [Using the house away from home, and guests](#using-the-house-away-from-home-and-guests)
 - [Programs and AI agents](#programs-and-ai-agents)
 - [Who used how much](#who-used-how-much)
 - [Keeping machines up to date](#keeping-machines-up-to-date)
@@ -641,10 +641,22 @@ These things are different, because macOS itself guards the camera and the micro
 
 What was tried on a real Mac, and what was not, is in [INSTALL.md](INSTALL.md#devices-on-a-mac).
 
-## Guests who are not at home
+## Using the house away from home, and guests
 
-A guest's phone has to reach the machine that serves the page. [Tailscale](https://tailscale.com) is a good way: share
-that one machine with the guest there, and tell Hermod the machine's Tailscale address as a second address:
+If a machine of the house runs [Tailscale](https://tailscale.com), adding `--tailscale` (or `--at 10.0.0.2,100.64.0.2`,
+home address first) lets your laptops, other computers and phone apps keep working when you leave home without changing
+any command:
+
+```bash
+hermod install north --carry 10.0.0.2 --tailscale         # machines at home and outside share the house in both directions
+hermod page north --tailscale                             # phone apps learn both addresses and switch automatically
+hermod space tank --in /mnt/pool --up-to 2T --tailscale   # backups and folders pick whichever address answers
+hermod rooms tank --up-to 3 --tailscale                   # hermod room puts whichever address answers first
+hermod lend tv screen --as bigscreen --tailscale          # device loans pick whichever address answers
+```
+
+A guest's phone only needs to reach the machine that serves the page. Share that one machine with the guest in
+Tailscale, and invite them with `--outside`:
 
 ```bash
 hermod page north --at 10.0.0.2,100.64.0.2             # at home, and from outside

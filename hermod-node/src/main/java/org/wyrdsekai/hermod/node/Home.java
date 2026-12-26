@@ -178,6 +178,10 @@ record Home(Path config, Path state, Path socket) {
         }
         /** A device of the house. */
         SharedDevice(String name, String sort, String which, String address, int port) { this(name, sort, which, address, port, "", "", "", false); }
+        /** Every address at which the device can be reached (home first, then optional outside addresses). */
+        List<String> addresses() { return List.of(address.split(",")); }
+        /** The first (home) address. */
+        String primary() { return addresses().get(0); }
     }
 
     /**
@@ -185,12 +189,15 @@ record Home(Path config, Path state, Path socket) {
      *
      * @param dir     the directory, set aside for it
      * @param bytes   how much of it the house may have in all
-     * @param address the address of this machine at which it is reached
+     * @param address the address of this machine at which it is reached (comma-separated when also reached outside)
      * @param port    and the port
      * @param folders the port at which people's own devices bring their folders to it; 0 if it carries none
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record SharedSpace(String dir, long bytes, String address, int port, int folders) {}
+    record SharedSpace(String dir, long bytes, String address, int port, int folders) {
+        List<String> addresses() { return List.of(address.split(",")); }
+        String primary() { return addresses().get(0); }
+    }
 
     /**
      * A model server whose models this machine lends.

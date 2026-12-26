@@ -29,6 +29,7 @@ import org.json.JSONObject
 import org.wyrdsekai.hermod.phone.Asked
 import org.wyrdsekai.hermod.phone.Codes
 import org.wyrdsekai.hermod.phone.Confirming
+import org.wyrdsekai.hermod.phone.FailoverTransport
 import org.wyrdsekai.hermod.phone.Framed
 import org.wyrdsekai.hermod.phone.Gave
 import org.wyrdsekai.hermod.phone.Giving
@@ -71,6 +72,8 @@ class MainActivity : ComponentActivity() {
     private var shown = 0
     /** What this phone signed last, in words, for its person to see. */
     @Volatile private var signedLast = ""
+    /** Last reachable page base URL in this session, so navigation does not re-probe a blackholed network. */
+    @Volatile private var lastEndpoint: String? = null
 
     /** Lending this phone's own model: whether its person switched it on, what it lends, and how that goes. */
     @Volatile private var lends = false
@@ -231,6 +234,7 @@ class MainActivity : ComponentActivity() {
                 val key = KeystoreKeys.fresh()
                 val who = Pairing.answer(HttpsTransport(f.base, f.authority?.let { HttpsTransport.authority(it) }), slot, key, name.text.toString())
                 kept.keep(who, f.base, f.authority)
+                lastEndpoint = null
                 who to key
             }, { made: Pair<Identity, PhoneKey> -> waiting(made.first, made.second) }, { confirm(f) })
         }
@@ -268,6 +272,7 @@ class MainActivity : ComponentActivity() {
                     var refused = ""
                     val me = try { Pairing.answer(https(f), f.slot, who) } catch (e: Refused) { refused = Confirming.invitationRefused(e); Pairing.wouldBe(f.slot, who) }
                     kept.keep(me, f.base, f.authority, SeedKeys.locked(who.key))
+                    lastEndpoint = null
                     me to refused
                 }, { (me, refused): Pair<Identity, String> -> waiting(me, who.key, refused) }, { welcome() })
             })
@@ -296,6 +301,7 @@ class MainActivity : ComponentActivity() {
                 val page = HttpsTransport(base, authority?.let { HttpsTransport.authority(it) })
                 val (who, key) = Pairing.back(page, typed, Words.list(page.words()), SeedKeys)
                 kept.keep(who, base, authority, SeedKeys.locked(key))
+                lastEndpoint = null
                 if (!phone(who, key).isKnown()) { kept.forget(); SeedKeys.forget(); throw IllegalArgumentException("The house does not know whoever these words belong to") }
                 kept.isKnown()
                 Back(base, authority, who, key)
@@ -1006,14 +1012,21 @@ class MainActivity : ComponentActivity() {
         SeedKeys.forget()
         kept.forget()
         signedLast = ""
+        lastEndpoint = null
         welcome()
     }
 
     // ── what is under the screens ──
 
     private fun phone(who: Identity, key: PhoneKey): Phone {
-        val https = HttpsTransport(kept.base(), kept.authority()?.let { HttpsTransport.authority(it) })
-        val transport = Transport { path, json -> https.post(path, json) }
+        val endpoints = kept.endpoints()
+        val transport = FailoverTransport(
+            initial = endpoints,
+            connect = { HttpsTransport.forEndpoint(it, if (kept.endpoints().size > 1) 4_000 else 10_000) },
+            onUpdated = { kept.keepEndpoints(it) },
+            preferredBase = lastEndpoint,
+            onReached = { lastEndpoint = it.base },
+        )
         // What the library would sign is written down in words before it is signed, so that it can be shown.
         val signs = Signs { q -> signedLast = if (q.what == "sign" && signedLast.isNotEmpty()) signedLast + "; " + inWords(q.asked) else inWords(q.asked); null }
         return Phone(who, key, transport, now = System::currentTimeMillis, random = { n -> ByteArray(n).also(chance::nextBytes) }, pause = Thread::sleep, signs = signs)

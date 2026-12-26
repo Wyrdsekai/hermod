@@ -127,8 +127,8 @@ Hermod is written in Java, with a library for phones in Kotlin.
 
 ```kotlin
 dependencies {
-    implementation("org.wyrdsekai:hermod-core:0.4.0")   // the rules only
-    implementation("org.wyrdsekai:hermod-nats:0.4.0")   // and the messages over NATS
+    implementation("org.wyrdsekai:hermod-core:0.4.1")   // the rules only
+    implementation("org.wyrdsekai:hermod-nats:0.4.1")   // and the messages over NATS
 }
 ```
 

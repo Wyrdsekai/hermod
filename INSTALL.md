@@ -126,7 +126,18 @@ hermod install north --carry 10.0.0.2
 it asks for the passphrase of the house, because a new computer is joining.
 
 If your network has two parts that do not reach each other in both directions (often a wired part and a Wi-Fi part),
-give the address that every computer can reach.
+give the address that every computer can reach. If this computer also runs [Tailscale](https://tailscale.com) and you
+want machines outside your home (such as a laptop away from home, or a machine at another site) to reach the house
+through it too, add `--tailscale` (or pass both addresses separated by a comma, home first):
+
+```bash
+hermod install north --carry 10.0.0.2 --tailscale
+```
+
+Hermod checks that Tailscale is running there, opens the firewall for both addresses, and lets machines at home and
+outside reach the house seamlessly in both directions. Commands run on `north` afterwards (`hermod page`, `hermod
+space`, `hermod rooms`, `hermod lend`) inherit both addresses unless you pass `--at` yourself, and each of them also
+takes `--tailscale`.
 
 ## Step 4: the other computers
 
@@ -203,7 +214,8 @@ warning.
 
 There is also a small app for Android and one for iPhones, in `hermod-phone/android` and `hermod-phone/ios`. You build
 them yourself; each folder has a README that says how. The app checks the house's certificate by itself and shows no
-warning.
+warning. When the page is served at both a home address and an outside address (such as Tailscale), the app learns
+both automatically after pairing and switches between them on its own as you leave and return home.
 
 To let in somebody who has only a phone:
 
@@ -499,12 +511,12 @@ program needs no Java development kit and no repository. Take the file and its c
 version on GitHub, and then, in the folder where they are:
 
 ```bash
-sha256sum --check hermod-0.4.0-linux-amd64.tar.gz.sha256
-tar -xzf hermod-0.4.0-linux-amd64.tar.gz
-hermod-0.4.0-linux-amd64/bin/hermod install --here --native
+sha256sum --check hermod-0.4.1-linux-amd64.tar.gz.sha256
+tar -xzf hermod-0.4.1-linux-amd64.tar.gz
+hermod-0.4.1-linux-amd64/bin/hermod install --here --native
 ```
 
-(With another version, its number stands in the place of `0.4.0`.) One computer of the house has to run the message
+(With another version, its number stands in the place of `0.4.1`.) One computer of the house has to run the message
 program, which is not in that file: `./scripts/fetch-nats-server.sh amd64`, in the repository, fetches it, and needs no
 Java.
 

@@ -464,6 +464,7 @@ final class Program implements AutoCloseable {
     private volatile Folders folders;
     private boolean foldersStarting;
     private Home.SharedSpace foldersFor;
+    private final List<Forwarder> folderForwarders = new ArrayList<>();
     private String foldersProblem = "";
     private List<Offer> spaceSaid = List.of();
     private Runnable tellSpace = () -> { };
@@ -509,6 +510,8 @@ final class Program implements AutoCloseable {
         boolean wanted = s != null && s.folders() > 0 && sp != null;
         if (f != null && (!wanted || !s.equals(foldersFor) || !f.alive() || Duration.between(f.looked(), clock.instant()).compareTo(Duration.ofMinutes(5)) > 0)) {
             var last = f.kept();
+            folderForwarders.forEach(Forwarder::close);
+            folderForwarders.clear();
             f.close();
             folders = null;
             if (sp != null) sp.also(() -> last); // what is on the disk is still there
@@ -522,7 +525,7 @@ final class Program implements AutoCloseable {
             String why = "";
             try {
                 var keys = home.state().resolve("folders");
-                var part = Syncthing.start(Syncthing.program, keys, Path.of(s.dir()).resolve("folders.index"), s.address(), s.folders());
+                var part = Syncthing.start(Syncthing.program, keys, Path.of(s.dir()).resolve("folders.index"), s.primary(), s.folders());
                 try {
                     made = new Folders(part, Path.of(s.dir()).resolve("folders"), keys.resolve("known.json"), new Folders.Rights() {
                         // Asked while this program begins anew, they wait until it has: nobody is out of the house for that.
@@ -566,6 +569,9 @@ final class Program implements AutoCloseable {
                     if (space != null) space.also(made::kept);
                     made.start();
                     folders = made;
+                    for (int i = 1; i < s.addresses().size(); i++) {
+                        folderForwarders.add(new Forwarder(s.addresses().get(i) + ":" + s.folders(), s.primary() + ":" + s.folders()));
+                    }
                     foldersProblem = "";
                 } else {
                     if (!why.equals(foldersProblem)) log.warn("hermod: folders cannot be carried: {}", why);
@@ -598,8 +604,17 @@ final class Program implements AutoCloseable {
         if (said.containsKey("again")) f.again(person);
         var s = o.settings().space();
         var kept = sp.kept();
-        return f.of(person).put("at", "tcp://" + (s.address().contains(":") ? "[" + s.address() + "]" : s.address()) + ":" + s.folders())
-            .put("kept", kept.getOrDefault(person, 0L)).put("may", o.list().mayKeep(person, spaceThing, kept, clock.instant())).toString();
+        var primary = s.primary();
+        var out = f.of(person).put("at", "tcp://" + (primary.contains(":") ? "[" + primary + "]" : primary) + ":" + s.folders())
+            .put("kept", kept.getOrDefault(person, 0L)).put("may", o.list().mayKeep(person, spaceThing, kept, clock.instant()));
+        if (s.addresses().size() > 1) {
+            var also = out.putArray("also");
+            for (int i = 1; i < s.addresses().size(); i++) {
+                var extra = s.addresses().get(i);
+                also.add("tcp://" + (extra.contains(":") ? "[" + extra + "]" : extra) + ":" + s.folders());
+            }
+        }
+        return out.toString();
     }
 
     /** The folders that this machine carries, if it does now. */
@@ -626,8 +641,13 @@ final class Program implements AutoCloseable {
         var o = open;
         if (s == null || o == null || s.free() < 0) return null;
         return (person, writes, removes) -> {
-            var a = LocalSocket.JSON.createObjectNode().put("url", "https://" + o.settings().space().address() + ":" + s.port() + "/").put("pass", s.pass(person, writes, removes));
-            try { a.put("certificate", PageCertificate.own(home.state().resolve("space"), o.settings().space().address()).pem()); } catch (IOException e) { throw new IllegalStateException("its certificate cannot be read"); }
+            var shared = o.settings().space();
+            var a = LocalSocket.JSON.createObjectNode().put("url", "https://" + shared.primary() + ":" + s.port() + "/").put("pass", s.pass(person, writes, removes));
+            if (shared.addresses().size() > 1) {
+                var urls = a.putArray("urls");
+                for (var addr : shared.addresses()) urls.add("https://" + addr + ":" + s.port() + "/");
+            }
+            try { a.put("certificate", PageCertificate.own(home.state().resolve("space"), shared.address()).pem()); } catch (IOException e) { throw new IllegalStateException("its certificate cannot be read"); }
             long may = o.list().mayKeep(person, spaceThing, s.kept(), clock.instant());
             var arrived = a.putObject("arrived");
             s.arrived(person).forEach(arrived::put);
@@ -702,6 +722,22 @@ final class Program implements AutoCloseable {
                     @Override public String houseName() { return o.list().house(clock.instant()).body().name(); }
                     @Override public String nameOf(String personId) { return new Words(o.list(), clock.instant()).person(personId); }
                     @Override public java.util.Optional<String> framed(String name) { return framed.kept(name); }
+                    @Override public List<PageServer.PageWay> ways() {
+                        synchronized (Program.this) {
+                            var current = open == null ? null : open.settings().page();
+                            if (current == null) return List.of();
+                            var b64 = java.util.Base64.getEncoder();
+                            var out = new ArrayList<PageServer.PageWay>();
+                            for (var addr : current.addresses()) {
+                                var served = pages.get(addr);
+                                var auth = served != null ? served.authority() : null;
+                                if (served == null && !current.byOutsideName(addr) && current.certificate().isEmpty()) continue;
+                                var url = current.port() == 0 && served != null ? current.url(addr).replaceFirst(":0$", ":" + served.port()) : current.url(addr);
+                                out.add(new PageServer.PageWay(url, auth == null ? "" : b64.encodeToString(auth)));
+                            }
+                            return out;
+                        }
+                    }
                 }, pairings, askedByPhones, clock));
                 certified.put(at, certificate.fingerprint());
                 log.info("hermod: the page for phones is at {}", p.url(at));
@@ -832,6 +868,8 @@ final class Program implements AutoCloseable {
         letGo();
         foldersSettled(); // what carries folders may just be starting: it sees that this has ended, and ends too
         synchronized (this) {
+            folderForwarders.forEach(Forwarder::close);
+            folderForwarders.clear();
             if (folders != null) folders.close();
             folders = null;
             if (rooms != null) rooms.close(); // the rooms themselves go on: they are the people's, and not this program's children

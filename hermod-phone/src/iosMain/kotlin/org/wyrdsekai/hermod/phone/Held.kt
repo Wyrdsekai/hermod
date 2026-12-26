@@ -50,6 +50,15 @@ class HeldTransport(private val posts: (String, String) -> Reply?) : Transport {
     override fun post(path: String, json: String): Reply = posts(path, json) ?: throw Unreachable("the machine with the page was not reached")
 }
 
+/** A transport that switches between the house's known page URLs (home LAN and outside) automatically. */
+fun failoverTransport(
+    endpoints: List<Endpoint>,
+    connect: (Endpoint) -> Transport,
+    onUpdated: (List<Endpoint>) -> Unit,
+    preferredBase: String? = null,
+    onReached: (Endpoint) -> Unit = {},
+): FailoverTransport = FailoverTransport(endpoints, connect, onUpdated, preferredBase, onReached)
+
 private fun chance(n: Int): ByteArray = ByteArray(n).also { out ->
     if (n > 0) out.usePinned { check(SecRandomCopyBytes(kSecRandomDefault, n.toULong(), it.addressOf(0)) == 0) { "this phone gives no chance" } }
 }

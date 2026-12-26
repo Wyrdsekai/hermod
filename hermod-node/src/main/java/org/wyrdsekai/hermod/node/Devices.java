@@ -158,7 +158,7 @@ final class Devices implements AutoCloseable {
     }
 
     /** One loan, as this machine sees it: whose, to which machine, until when, whether it may write, what carries it, and until when its time is counted already, and when the machine that has it was last heard to ask how it is. */
-    private record Loan(String what, String personId, String machineId, Home.SharedDevice device, Carrier carrier, Carrier.Lent lent, boolean writes, Instant began, Instant until, LoanKeys keys, Process way, AtomicReference<Instant> counted, AtomicReference<Instant> heard) {}
+    private record Loan(String what, String personId, String machineId, Home.SharedDevice device, Carrier carrier, Carrier.Lent lent, boolean writes, Instant began, Instant until, LoanKeys keys, Process way, List<Forwarder> forwarders, AtomicReference<Instant> counted, AtomicReference<Instant> heard) {}
 
     /**
      * For so long a camera or a microphone goes on being lent to a machine that does not ask how it is. It asks every
@@ -347,7 +347,7 @@ final class Devices implements AutoCloseable {
         else if (d.sort().equals("usb") ? !d.which().matches("[0-9a-f]{4}:[0-9a-f]{4}") : !d.which().matches("[A-Za-z0-9._-]{0,64}")) {
             throw new IllegalArgumentException(d.sort().equals("usb") ? "a USB device is found by its maker and product, as lsusb shows them: 1d6b:0002" : "say how the device is found in letters, digits, dots, dashes and underscores, 64 at most");
         }
-        if (!Pipes.isReachable(d.address())) throw new IllegalArgumentException("say at which of its addresses the other machine reaches it: --at 10.0.0.2");
+        if (!Pipes.isReachableList(d.address())) throw new IllegalArgumentException("say at which of its addresses the other machine reaches it: --at 10.0.0.2");
         if (d.port() < FIRST_PORT || d.port() > LAST_PORT) throw new IllegalArgumentException("a device is reached at a port from " + FIRST_PORT + " to " + LAST_PORT);
         for (var o : others) {
             if (d.name().equals(o.name())) throw new IllegalArgumentException("another device of this machine is called " + d.name());
@@ -468,18 +468,23 @@ final class Devices implements AutoCloseable {
                 LoanKeys keys = null;
                 boolean begun = false;
                 Process way = null;
+                var forwarders = new ArrayList<Forwarder>();
                 try {
                     keys = LoanKeys.make(under, device.address());
                     keys.trusting(certificate);
                     begun = true;
                     var lent = carrier.lend(device, writes, minutes);
                     lent = new Carrier.Lent(lent.port(), lent.socket(), lent.once(), told(lent.told()));
-                    way = pipes.get().lend(keys, device.address(), device.port(), lent);
+                    way = pipes.get().lend(keys, device.primary(), device.port(), lent);
+                    for (int i = 1; i < device.addresses().size(); i++) {
+                        forwarders.add(new Forwarder(device.addresses().get(i) + ":" + device.port(), device.primary() + ":" + device.port()));
+                    }
                     var began = clock.instant();
                     var until = began.plus(Duration.ofMinutes(minutes)).truncatedTo(ChronoUnit.MILLIS);
-                    loan = new Loan(what, personId, machineId, device, carrier, lent, writes, began, until, keys, way, new AtomicReference<>(began), new AtomicReference<>(began));
+                    loan = new Loan(what, personId, machineId, device, carrier, lent, writes, began, until, keys, way, List.copyOf(forwarders), new AtomicReference<>(began), new AtomicReference<>(began));
                     said = answer(loan);
                 } catch (IOException | RuntimeException e) {
+                    forwarders.forEach(Forwarder::close);
                     if (way != null) Pipes.stop(way);
                     // Also when it threw: what it began of it, it undoes.
                     if (begun) try {
@@ -519,8 +524,12 @@ final class Devices implements AutoCloseable {
     }
 
     private static ObjectNode answer(Loan l) throws IOException {
-        var o = LocalSocket.JSON.createObjectNode().put("lent", true).put("sort", l.device().sort()).put("address", l.device().address()).put("port", l.device().port())
+        var o = LocalSocket.JSON.createObjectNode().put("lent", true).put("sort", l.device().sort()).put("address", l.device().primary()).put("port", l.device().port())
             .put("certificate", l.keys().shown()).put("until", l.until().toEpochMilli()).put("once", l.lent().once());
+        if (l.device().addresses().size() > 1) {
+            var all = o.putArray("addresses");
+            l.device().addresses().forEach(all::add);
+        }
         var told = o.putObject("told");
         new TreeMap<>(l.lent().told()).forEach(told::put);
         return o;
@@ -904,7 +913,10 @@ final class Devices implements AutoCloseable {
             // What takes a stream is ended before the way: a way that ends first looks to it like the end of what was sent,
             // and a printer would print half a document.
             boolean streams = loan.lent().takes() != null;
-            if (!streams) try { Pipes.stop(loan.way()); } catch (RuntimeException e) { whole = false; }
+            if (!streams) {
+                loan.forwarders().forEach(Forwarder::close);
+                try { Pipes.stop(loan.way()); } catch (RuntimeException e) { whole = false; }
+            }
             countLast(loan);
             try {
                 loan.carrier().takeBack(loan.device());
@@ -912,7 +924,10 @@ final class Devices implements AutoCloseable {
                 whole = false;
                 unreturned.put(loan.what(), loan.device());
             }
-            if (streams) try { Pipes.stop(loan.way()); } catch (RuntimeException e) { whole = false; }
+            if (streams) {
+                loan.forwarders().forEach(Forwarder::close);
+                try { Pipes.stop(loan.way()); } catch (RuntimeException e) { whole = false; }
+            }
             try { loan.keys().remove(); } catch (RuntimeException e) { whole = false; }
             if (!whole) log.warn("hermod: a loan of a device ({}) was not taken back in full", loan.device().sort());
             return true;

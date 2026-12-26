@@ -2424,8 +2424,10 @@ final class Operations implements Address.Answers {
         if (!dir.isAbsolute()) throw new IllegalArgumentException("say the whole path of the directory");
         try { Space.make(dir); } catch (IOException e) { throw new IllegalArgumentException("hermod cannot write in " + dir + ": " + e.getMessage()); }
         var at = need(args, "at");
+        var onlyAddresses = at.replaceFirst(":[0-9]+$", "");
+        if (!onlyAddresses.matches("[0-9.]+(,[0-9.]+){0,3}")) throw new IllegalArgumentException("say at which of its addresses it lends space, such as --at 10.0.0.2 or --at 10.0.0.2,100.64.0.2");
         int folders = !args.containsKey("folders") ? 0 : args.get("folders").matches("[0-9]{2,5}") ? Integer.parseInt(args.get("folders")) : Syncthing.PORT;
-        var s = new Home.SharedSpace(dir.toString(), bytes(need(args, "up-to")), at.replaceFirst(":[0-9]+$", ""), at.contains(":") ? Integer.parseInt(at.substring(at.indexOf(':') + 1)) : Space.PORT, folders);
+        var s = new Home.SharedSpace(dir.toString(), bytes(need(args, "up-to")), onlyAddresses, at.contains(":") ? Integer.parseInt(at.substring(at.lastIndexOf(':') + 1)) : Space.PORT, folders);
         if (args.containsKey("folders") && (folders < 1024 || folders > 65535 || folders == s.port())) throw new IllegalArgumentException("devices bring folders at a port from 1024 to 65535, and not at the one of the space");
         program.home.keep(settings.withSpace(s));
         program.reopen();
@@ -3033,7 +3035,7 @@ final class Operations implements Address.Answers {
         var o = object();
         var a = o.putArray("carriers");
         var hosts = program.home.settings().hosts();
-        for (var c : list().carriers(now())) a.addObject().put("name", c.body().name()).put("at", c.body().carrierAt().get(0)).put("host", hosts.getOrDefault(c.body().name(), "")).put("here", c.record().id().equals(program.house().key().id()));
+        for (var c : list().carriers(now())) a.addObject().put("name", c.body().name()).put("at", String.join(",", c.body().carrierAt())).put("host", hosts.getOrDefault(c.body().name(), "")).put("here", c.record().id().equals(program.house().key().id()));
         return o;
     }
 
@@ -3044,7 +3046,7 @@ final class Operations implements Address.Answers {
         var b64 = java.util.Base64.getEncoder();
         var o = object().put("key", b64.encodeToString(files.machineKey().publicKey())).put("natsKey", new String(publicNatsKey(files)));
         o.put("house", program.hasHouse() ? list().houseId() : "");
-        if (args.containsKey("carry")) o.put("cert", b64.encodeToString(ServerCertificate.loadOrCreate(program.home.state().resolve("carrier"), List.of(args.get("carry"))).der()));
+        if (args.containsKey("carry")) o.put("cert", b64.encodeToString(ServerCertificate.loadOrCreate(program.home.state().resolve("carrier"), List.of(args.get("carry").split(","))).der()));
         if (args.containsKey("person")) { // the owner is to be known here too, with a key that is only here
             var file = keyFile(need(args, "user"));
             var key = KeyFile.loadOrCreate(file);
@@ -3350,9 +3352,9 @@ final class Operations implements Address.Answers {
         var was = list().machines(now()).stream().filter(m -> m.record().id().equals(id)).map(m -> m.body()).findFirst().orElse(null);
         if (was == null || !was.name().equalsIgnoreCase(name)) needsToBeNobodysName(name, list(), now());
         var machine = new RecordBody.Machine(b64.decode(need(args, "key")), need(args, "natsKey"), name, list().houseId(), true, true, !args.containsKey("comes-and-goes") && (was == null || was.expected()), OFFERS, List.of());
-        if (args.containsKey("at")) machine = machine.carrying(List.of(args.get("at")), b64.decode(need(args, "cert")));
+        if (args.containsKey("at")) machine = machine.carrying(List.of(args.get("at").split(",")), b64.decode(need(args, "cert")));
         else if (was != null && was.carries()) machine = machine.carrying(was.carrierAt(), was.carrierCert());
-        says.add(name + " will be a machine of the house" + (!machine.carries() ? "" : ", and carry messages for the others at " + machine.carrierAt().get(0) + (args.containsKey("at") ? "" : " as before")) + ", until " + w.day(now().plus(NewHouse.LASTS)));
+        says.add(name + " will be a machine of the house" + (!machine.carries() ? "" : ", and carry messages for the others at " + String.join(", ", machine.carrierAt()) + (args.containsKey("at") ? "" : " as before")) + ", until " + w.day(now().plus(NewHouse.LASTS)));
         steps.add(new Step(machine, By.HOUSE));
         if (args.containsKey("personKey")) {
             says.add("you will be known on it, with a key that is only there and the same PIN");

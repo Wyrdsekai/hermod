@@ -50,6 +50,9 @@ final class PageServer implements AutoCloseable {
     private static final Map<String, String> FILES = Map.of("/", "page.html text/html; charset=utf-8", "/page.js", "page.js text/javascript; charset=utf-8", "/page.css", "page.css text/css; charset=utf-8",
         "/words.txt", "words.txt text/plain; charset=utf-8", "/app.webmanifest", "app.webmanifest application/manifest+json", "/icon.svg", "icon.svg image/svg+xml", "/icon.png", "icon.png image/png");
 
+    /** One HTTPS address where this machine serves the page, with its self-signed authority (base64 DER) or empty if publicly trusted. */
+    record PageWay(String url, String authority) {}
+
     /** Whoever answers what a phone asks. */
     interface Answers {
         /** The public key, if it is this person's now and they are in the house. */
@@ -65,6 +68,8 @@ final class PageServer implements AutoCloseable {
         String nameOf(String personId);
         /** A program's own page that is kept here for a browser to fetch, by the name that it was kept under. */
         default java.util.Optional<String> framed(String name) { return java.util.Optional.empty(); }
+        /** Every URL at which this machine serves the page, home first, for paired apps to roam across networks. */
+        default java.util.List<PageWay> ways() { return java.util.List.of(); }
     }
 
     /** One thing that a phone asked, for as long as that needs its signature. */
@@ -288,7 +293,15 @@ final class PageServer implements AutoCloseable {
         work.execute(() -> {
             var o = LocalSocket.JSON.createObjectNode();
             try {
-                o.set("data", answers.answer(person, t, what, all, t::piece));
+                var data = answers.answer(person, t, what, all, t::piece);
+                if (what.equals("me") && data instanceof ObjectNode m) {
+                    var ways = answers.ways();
+                    if (!ways.isEmpty()) {
+                        var list = m.putArray("ways");
+                        for (var w : ways) list.addObject().put("url", w.url()).put("authority", w.authority());
+                    }
+                }
+                o.set("data", data);
             } catch (IllegalArgumentException | IllegalStateException | IOException e) {
                 o.put("error", e.getMessage() == null ? "it did not work" : e.getMessage());
             } catch (Exception e) {

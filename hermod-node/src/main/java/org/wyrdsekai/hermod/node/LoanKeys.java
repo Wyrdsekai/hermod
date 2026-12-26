@@ -48,7 +48,13 @@ record LoanKeys(Path dir, Path key, Path certificate, Path other) {
      * @param address where the other end reaches this one, such as {@code 10.0.0.2}; empty for the end that only calls
      */
     static LoanKeys make(Path under, String address) throws IOException {
-        var names = address.isEmpty() ? "DNS:hermod-loan" : (Pipes.host(address).matches("[0-9.]+") ? "IP:" : "DNS:") + address;
+        String names;
+        if (address.isEmpty()) names = "DNS:hermod-loan";
+        else {
+            var parts = new java.util.ArrayList<String>();
+            for (var a : address.split(",")) parts.add((Pipes.host(a).matches("[0-9.]+") ? "IP:" : "DNS:") + a);
+            names = String.join(",", parts);
+        }
         var openssl = tool();
         if (openssl == null) throw new IOException("no key could be made for the loan: the openssl that comes with socat is not here");
         Files.createDirectories(under);

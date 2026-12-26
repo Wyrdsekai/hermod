@@ -10,12 +10,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Runs the message server of a carrier, nats-server, as a child of this program, with settings written from the house
- * list. If it dies it is started again. When the list changes, {@link #update} tells it.
+ * list. If it dies it is started again. When the list changes, {@link #update} tells it. Where a carrier has further
+ * addresses (such as its address in Tailscale), each gets a {@link Forwarder} piping raw TLS bytes straight to the
+ * primary address where {@code nats-server} listens.
  */
 public final class MessageServer implements AutoCloseable {
 
@@ -28,6 +32,7 @@ public final class MessageServer implements AutoCloseable {
     private final String machineId;
     private final ServerCertificate certificate;
     private final Clock clock;
+    private final Map<String, Forwarder> forwarders = new LinkedHashMap<>();
     private Process running;
     private String settings = "";
     private String peers = "";
@@ -76,16 +81,33 @@ public final class MessageServer implements AutoCloseable {
         var newPeers = Carriers.certificates(list, now);
         var newSettings = Carriers.serverSettings(list, machineId, written(certificate.certificate()), written(certificate.key()), written(peersFile), now);
         boolean alive = running != null && running.isAlive();
-        if (alive && newSettings.equals(settings) && newPeers.equals(peers)) return;
-        boolean others = !newPeers.equals(peers); // a carrier that was let go would keep the connection it has, unless all begin anew
-        Files.createDirectories(dir);
-        Files.writeString(peersFile, newPeers);
-        Files.writeString(file, newSettings);
-        settings = newSettings;
-        peers = newPeers;
-        if (alive && !others && tell("reload=" + running.pid())) return;
-        kill();
-        start(file);
+        if (!alive || !newSettings.equals(settings) || !newPeers.equals(peers)) {
+            boolean others = !newPeers.equals(peers); // a carrier that was let go would keep the connection it has, unless all begin anew
+            Files.createDirectories(dir);
+            Files.writeString(peersFile, newPeers);
+            Files.writeString(file, newSettings);
+            settings = newSettings;
+            peers = newPeers;
+            if (!alive || others || !tell("reload=" + running.pid())) {
+                kill();
+                start(file);
+            }
+        }
+        syncForwarders(self.body().carrierAt());
+    }
+
+    private void syncForwarders(List<String> addresses) {
+        var primary = addresses.get(0);
+        var wantedExtras = new LinkedHashMap<String, String>();
+        for (int i = 1; i < addresses.size(); i++) wantedExtras.put(addresses.get(i), primary);
+        forwarders.entrySet().removeIf(e -> {
+            if (primary.equals(e.getValue().targetAddress()) && wantedExtras.containsKey(e.getKey())) return false;
+            e.getValue().close();
+            return true;
+        });
+        for (var extra : wantedExtras.keySet()) {
+            forwarders.computeIfAbsent(extra, a -> new Forwarder(a, primary));
+        }
     }
 
     /** A path as the settings take it on every system: a backslash would begin something else there. */
@@ -142,6 +164,8 @@ public final class MessageServer implements AutoCloseable {
 
     private void stop() {
         wanted = false;
+        forwarders.values().forEach(Forwarder::close);
+        forwarders.clear();
         kill();
     }
 

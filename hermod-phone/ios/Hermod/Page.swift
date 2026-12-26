@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import HermodPhone
 import Security
@@ -8,11 +9,13 @@ import Security
 final class Page: NSObject, URLSessionDelegate {
     let base: String
     let authority: Data?
+    private let connectTimeout: TimeInterval?
     private var session: URLSession!
 
-    init(base: String, authority: Data?) {
+    init(base: String, authority: Data?, connectTimeout: TimeInterval? = nil) {
         self.base = base
         self.authority = authority
+        self.connectTimeout = connectTimeout
         super.init()
         session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
     }
@@ -39,9 +42,44 @@ final class Page: NSObject, URLSessionDelegate {
         return got
     }
 
+    /// Fast bounded TCP reachability probe so a blackholed LAN IP fails over in seconds rather than waiting 40s for URLSession.
+    private static func tcpReachable(_ url: URL, timeout: TimeInterval) -> Bool {
+        guard let host = url.host, !host.isEmpty else { return false }
+        let port = String(url.port ?? 443)
+        var hints = addrinfo()
+        hints.ai_socktype = SOCK_STREAM
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, port, &hints, &result) == 0, let first = result else { return false }
+        defer { freeaddrinfo(first) }
+        let deadline = Date().addingTimeInterval(timeout)
+        var cur: UnsafeMutablePointer<addrinfo>? = first
+        while let info = cur {
+            cur = info.pointee.ai_next
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            let leftMs = Int32(max(100, remaining * 1000))
+            let fd = Darwin.socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+            if fd < 0 { continue }
+            defer { Darwin.close(fd) }
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+            let rc = Darwin.connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen)
+            if rc == 0 { return true }
+            if errno != EINPROGRESS { continue }
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            if Darwin.poll(&pfd, 1, leftMs) > 0 {
+                var err: Int32 = 0
+                var len = socklen_t(MemoryLayout<Int32>.size)
+                if getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0, err == 0 { return true }
+            }
+        }
+        return false
+    }
+
     /// POST as the page's machine wants it. Nothing where it was not reached.
     func post(_ path: String, _ json: String) -> Reply? {
         guard let url = URL(string: base + path) else { return nil }
+        if let connectTimeout, !Self.tcpReachable(url, timeout: connectTimeout) { return nil }
         var request = URLRequest(url: url, timeoutInterval: 40) // the machine holds a question for up to twenty seconds
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

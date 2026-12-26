@@ -19,7 +19,7 @@ enum Kind {
     static final Kind USUAL = JAVA;
 
     /** Which version this is, for what is named after it. The build holds it to its own. */
-    static final String VERSION = "0.4.0";
+    static final String VERSION = "0.4.1";
 
     /** As the program says it to itself. */
     final String word;

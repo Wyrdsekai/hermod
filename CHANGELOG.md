@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.4.1 (2026-12-26)
+
+**In short:** computers at home and computers away from home now work together in both directions without subnet
+routing, and the Android and iPhone apps switch automatically between home and outside addresses (such as Tailscale)
+as you leave and return home.
+
+### New things you can do
+
+**Use your house from both home and outside with `--tailscale`.** A computer that runs the message program can now
+answer on more than one address (for example, its home address and its [Tailscale](https://tailscale.com) address):
+
+```bash
+hermod install north --carry 10.0.0.2 --tailscale
+```
+
+You can also list the addresses by hand, home first (`--carry 10.0.0.2,100.64.0.2`). Computers at home without
+Tailscale connect to the home address; laptops or machines outside connect to the Tailscale address; and every computer
+in the house talks to every other in both directions. When a laptop leaves home or comes back, Hermod prefers the home
+address first, falls back to the outside address automatically, and sticks to whichever address is working so requests
+do not stall on the unreachable network.
+
+**Backups, synced folders, rooms and lent devices work across both networks too.** Commands on that computer inherit
+its addresses automatically, and `--tailscale` (or `--at 10.0.0.2,100.64.0.2`) now works on all of them:
+
+```bash
+hermod page north --tailscale                             # phone apps learn both addresses and switch by themselves
+hermod space tank --in /mnt/pool --up-to 2T --tailscale   # backups and synced folders use whichever address answers
+hermod rooms tank --up-to 3 --tailscale                   # hermod room puts whichever address answers first
+hermod lend tv screen --as bigscreen --tailscale          # device loans connect to whichever address answers
+```
+
+Hermod checks that Tailscale is running before accepting `--tailscale`, opens the firewall for every listed address on
+Linux and Windows, and includes all listed addresses in the TLS certificates used for message carrying and device loans.
+
+**Phone apps roam between home and outside on their own.** When the page is served at both a home address and an
+outside address, the Android and iPhone apps discover both automatically after pairing (over the signed `me` call,
+never on the unauthenticated `/about` endpoint), keep them with their pinned certificates, and switch automatically
+when you leave home Wi-Fi or come back. Both apps remember whichever address last answered during a session so
+subsequent taps do not stall on an unreachable home network, and both bound how long they wait before trying the next
+address.
+
+### How this version was tested
+
+**Tried on real computers and hardware:**
+
+- The Android app on a real Android phone: paired using only the home page URL, confirmed it learned and stored both
+  endpoints with distinct house certificates, stopped the home page listener, verified automatic failover on refresh and
+  on a signed `look` action, and verified a cold app restart while only the outside address was reachable.
+- The iPhone library tests (`iosSimulatorArm64Test`) and iPhone app build in Xcode on a Mac with Apple silicon and an
+  iOS simulator.
+- The Windows firewall script (`firewall.ps1`) and install script (`install.ps1`) on real Windows PowerShell 5.1:
+  zero syntax errors, verified comma-separated address arguments pass intact from both PowerShell 5.1 and `cmd`, and
+  verified single- and multi-address rule creation and removal with mocked firewall cmdlets.
+- Multi-address carriers with a real message program (`nats-server`), multi-address failover, backups/folders, device
+  loans, rooms, and dual-address phone roaming integration tests on Linux.
+- The Linux native program (`--native`), built and tried on Linux x86-64.
+
+**Not tried on real hardware.** These may well work, but nobody has checked:
+
+- A live Tailscale tailnet spanning a real home LAN and an external cellular or remote network end-to-end (Tailscale
+  detection and multi-address failover were tested with multiple local addresses and simulated `tailscale` responses).
+- The iPhone app on a physical iPhone switching between Wi-Fi and cellular.
+- Live Windows Firewall rule changes on a Windows computer carrying on two addresses (tested with mocked firewall
+  cmdlets on PowerShell 5.1, not live rules).
+- A real Mac running a multi-address carrier or multi-address firewall rules.
+
+### Updating from 0.4.0
+
+Install 0.4.1 over 0.4.0 as usual (`INSTALL.md#a-newer-version`). Your household, people, permissions and lent
+resources stay as they are, and computers on 0.4.0 and 0.4.1 work together in one household. Only the computers that
+listen on or connect to a second address need 0.4.1.
+
+### Technical notes
+
+For people who look after the computers, and for programmers.
+
+- **Secondary carrier addresses use a bounded raw-TCP forwarder.** `nats-server` listens on the primary address, and
+  Hermod runs a lightweight TCP forwarder (`Forwarder`) on each extra address into the local `nats-server` port,
+  retaining end-to-end NATS mTLS and retrying binds in the background if a VPN interface (such as Tailscale) comes up
+  after boot.
+- **Layered carrier failover.** `Carriers.Pool` tries every carrier's primary (home) addresses before falling back to
+  secondary (outside) addresses, and stays on whichever address last connected until it fails.
+- **Protocol stays at version 3.** [PROTOCOL.md](PROTOCOL.md) documents two backwards-compatible additions: optional
+  `ways` on authenticated `me` answers from the page, and optional `addresses` on device loan `open` answers (covered
+  by the loan certificate's Subject Alternative Names).
+- **Zero-dependency core unchanged.** `hermod-core` still has no runtime dependencies.
+
 ## 0.4.0 (2026-12-25)
 
 **In short:** you can now use a USB stick or a scanner that is plugged into another computer in your home. Macs can now

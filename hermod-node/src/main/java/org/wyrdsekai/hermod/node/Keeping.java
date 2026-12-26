@@ -191,7 +191,10 @@ final class Keeping {
             var env = b.environment();
             env.keySet().removeIf(k -> k.startsWith("RESTIC_"));
             // Where the program says. What lies there is locked with a key that, for root, the program never had.
-            var url = is.path("url").asText().replaceFirst("/*$", "/");
+            var candidates = new ArrayList<String>();
+            if (is.path("urls").isArray()) is.path("urls").forEach(u -> { if (u.isTextual() && !u.asText().isEmpty()) candidates.add(u.asText()); });
+            if (candidates.isEmpty()) candidates.add(is.path("url").asText());
+            var url = Reachable.pickUrl(candidates).replaceFirst("/*$", "/");
             env.put("RESTIC_REPOSITORY", "rest:" + url + (ofTheMachine() ? placeOf(machineKey(false)) + "/" : ""));
             env.put("RESTIC_REST_USERNAME", "hermod");
             env.put("RESTIC_REST_PASSWORD", is.path("pass").asText());

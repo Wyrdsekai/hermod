@@ -1528,6 +1528,12 @@ can check a certificate believes the authority with that print and no other, fro
 and warns once. Under a public name, such as one of Tailscale, the page is believed as any web site is, and the link
 has no print.
 
+When the machine serves the page at more than one address (for example, at home and in Tailscale), an authenticated
+`me` answer may also carry `ways`: an array of `{"url", "authority"}` objects in order (home first), where `authority`
+is the base64-encoded DER of the house authority for that address or empty when served under a publicly trusted
+certificate. Unauthenticated `/about` never lists `ways`. An app may try each address in `ways` when the current one is
+unreachable, remembering whichever last answered.
+
 ## §9 Devices
 
 A machine lends a device that is attached to it for a time, to one person at one other machine. This section says how a
@@ -1583,10 +1589,11 @@ plugged in there or no card is in the reader, or that it is of a kind that is no
 said.
 
 The answer to `open` is a JSON object: `lent` (true), `sort`, `address` and `port` where the machine waits for this
-loan, `certificate`, that of its own end, `until` (milliseconds since 1970), `once` (whether one connection is all that
-it takes), and `told`, a few words of the sort. For `storage` this is `{"answers": "files1"}`, and for `scanner`
-`{"answers": "scan1"}`: which of the two conversations below is spoken. A machine that does not know the word there
-gives the device back.
+loan, optionally `addresses` (a list of reachable IPv4 addresses, home first, when the machine lends at more than one),
+`certificate`, that of its own end (covering every listed address in its Subject Alternative Names), `until`
+(milliseconds since 1970), `once` (whether one connection is all that it takes), and `told`, a few words of the sort.
+For `storage` this is `{"answers": "files1"}`, and for `scanner` `{"answers": "scan1"}`: which of the two conversations
+below is spoken. A machine that does not know the word there gives the device back.
 
 The asking end connects to that address with TLS 1.3. Each end lets in the certificate of the other, and no other. A
 loan takes several connections. It ends when it is given back, when its time or its grant is over, when somebody at the

@@ -98,7 +98,14 @@ class Phone(val identity: Identity, private val key: PhoneKey, private val trans
         val before = mutableListOf<Asked>()
         while (true) {
             reply["more"]?.jsonPrimitive?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.let(more)
-            reply["data"]?.let { return it.toString() }
+            reply["data"]?.let {
+                val text = it.toString()
+                if (what == "me" && transport is FailoverTransport) {
+                    val fresh = Endpoint.fromMe(text)
+                    if (fresh.isNotEmpty()) transport.update(fresh)
+                }
+                return text
+            }
             val talk = reply["talk"]?.jsonPrimitive?.content ?: throw Unreachable("what came from the machine with the page is not understood")
             val toSign = reply["sign"]?.jsonPrimitive?.content
             val next = if (toSign == null) buildJsonObject { put("talk", talk) } else {

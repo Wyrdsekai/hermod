@@ -231,32 +231,56 @@ public final class Carriers {
         @Override public char[] getJWT() { return null; }
     }
 
-    /** Where to connect, asked of the house list each time: a carrier may move, go, or be added while this machine runs. */
+    /**
+     * Where to connect, asked of the house list each time: a carrier may move, go, or be added while this machine runs.
+     * Primary addresses (at home) come before secondary ones (such as Tailscale), and the address that last worked is
+     * tried first on a brief drop so a machine away from home does not wait on home addresses before reconnecting.
+     */
     private static final class Pool implements ServerPool {
         private final HouseList list;
         private final Clock clock;
         private final Predicate<String> which;
         private List<NatsUri> known = List.of();
         private NatsUri last;
+        private NatsUri working;
+        private boolean retryWorking;
 
         Pool(HouseList list, Clock clock, Predicate<String> which) { this.list = list; this.clock = clock; this.which = which; }
 
         private void look() {
-            var now = list.carriers(clock.instant()).stream().filter(c -> which.test(c.record().id())).flatMap(c -> c.body().carrierAt().stream()).map(a -> {
-                try { return new NatsUri("tls://" + a); } catch (URISyntaxException e) { throw new IllegalStateException("an address that was checked", e); }
-            }).toList();
+            var carriers = list.carriers(clock.instant()).stream().filter(c -> which.test(c.record().id())).map(c -> c.body().carrierAt()).toList();
+            int most = carriers.stream().mapToInt(List::size).max().orElse(0);
+            var seen = new java.util.LinkedHashSet<String>();
+            var now = new ArrayList<NatsUri>();
+            for (int i = 0; i < most; i++) {
+                for (var at : carriers) {
+                    if (i < at.size() && seen.add(at.get(i))) {
+                        try { now.add(new NatsUri("tls://" + at.get(i))); } catch (URISyntaxException e) { throw new IllegalStateException("an address that was checked", e); }
+                    }
+                }
+            }
             if (!now.isEmpty()) known = now; // with none at all it goes on trying where there was one
         }
         @Override public synchronized void initialize(Options o) { look(); }
-        @Override public synchronized NatsUri nextServer() { return last = peekNextServer(); }
+        @Override public synchronized NatsUri nextServer() {
+            look();
+            if (known.isEmpty()) return null;
+            if (retryWorking && working != null && known.contains(working)) {
+                retryWorking = false;
+                return last = working;
+            }
+            return last = known.get((known.indexOf(last) + 1) % known.size());
+        }
         @Override public synchronized NatsUri peekNextServer() {
             look();
-            return known.isEmpty() ? null : known.get((known.indexOf(last) + 1) % known.size());
+            if (known.isEmpty()) return null;
+            if (retryWorking && working != null && known.contains(working)) return working;
+            return known.get((known.indexOf(last) + 1) % known.size());
         }
         @Override public boolean acceptDiscoveredUrls(List<String> urls) { return false; }
         @Override public List<String> resolveHostToIps(String host) { return null; }
-        @Override public void connectSucceeded(NatsUri u) { }
-        @Override public void connectFailed(NatsUri u) { }
+        @Override public synchronized void connectSucceeded(NatsUri u) { working = u; retryWorking = true; }
+        @Override public synchronized void connectFailed(NatsUri u) { if (u != null && u.equals(working)) retryWorking = false; }
         @Override public synchronized List<String> getServerList() { return known.stream().map(NatsUri::toString).toList(); }
         @Override public boolean hasSecureServer() { return true; }
     }

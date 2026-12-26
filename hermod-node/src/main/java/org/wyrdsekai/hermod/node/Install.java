@@ -319,7 +319,13 @@ final class Install {
         if (!asNative && NativeProgram.couldBeNative(f, options, usual)) say.accept("  It could run the native program, which needs no Java, and there is none here that goes with this hermod: " + NativeProgram.BRING_IT + ". Then this once more with --native");
         var helper = mac && Files.isRegularFile(cache.resolve(MAC_HELPER)) ? cache.resolve(MAC_HELPER) : null;
         if (helper != null) say.accept("  with Hermod's helper for a Mac beside it, which does nothing before somebody there allows it the camera, the microphone or the screen");
-        if (!at.isEmpty()) say.accept("  a message server for the house at " + at + (one(f, "firewall").equals("active") ? ", with a firewall rule for it, and one for each other carrier" : ""));
+        if (!at.isEmpty()) {
+            say.accept("  a message server for the house at " + at.replace(",", ", ") + (one(f, "firewall").equals("active") ? ", with a firewall rule for it, and one for each other carrier" : ""));
+            if (!at.contains(",") && !options.containsKey("tailscale")) {
+                var tsIp = tailscaleAddressIn(f);
+                if (!tsIp.isEmpty()) say.accept("  " + one(f, "name") + " also has Tailscale (" + tsIp + "); add --tailscale to let machines outside reach the house through it too");
+            }
+        }
         if (!share.isEmpty()) say.accept("  card " + String.join(", ", share) + " shared with the house");
         if (options.containsKey("models")) say.accept("  the models of " + options.get("models") + " lent to the house, whenever it does not use the card itself");
         say.accept("Nothing else is changed there, and 'hermod uninstall" + (host.isEmpty() ? " --here" : " " + name) + "' takes all of it away.");
@@ -353,7 +359,13 @@ final class Install {
         say.accept(newer ? "This puts the present version in the place of the one that is there, and starts it again:" : "This will make on " + one(f, "name") + ":");
         say.accept("  Program Files\\hermod, ProgramData\\hermod, a task named hermod that runs as the local service, and hermod in the machine's Path");
         say.accept(onWhichJava(f, runtime, "Program Files\\hermod\\runtime", none));
-        if (!at.isEmpty()) say.accept("  a message server for the house at " + at + ", with a rule for it in the firewall of Windows, and one for each other carrier");
+        if (!at.isEmpty()) {
+            say.accept("  a message server for the house at " + at.replace(",", ", ") + ", with a rule for it in the firewall of Windows, and one for each other carrier");
+            if (!at.contains(",") && !options.containsKey("tailscale")) {
+                var tsIp = tailscaleAddressIn(f);
+                if (!tsIp.isEmpty()) say.accept("  " + one(f, "name") + " also has Tailscale (" + tsIp + "); add --tailscale to let machines outside reach the house through it too");
+            }
+        }
         if (!share.isEmpty()) say.accept("  card " + String.join(", ", share) + " shared with the house");
         say.accept("Nothing else is changed there, and 'hermod uninstall " + name + "' takes all of it away.");
         if (!type.apply("Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
@@ -455,14 +467,69 @@ final class Install {
     /** A program was given its time, and it was up. */
     static final class NoAnswer extends IOException { NoAnswer(String m) { super(m); } }
 
-    private static String carryAt(Map<String, String> options, Map<String, List<String>> f, boolean newer) {
-        if (!options.containsKey("carry")) return "";
-        var at = options.get("carry").contains(":") ? options.get("carry") : options.get("carry") + ":" + PORT;
-        var address = at.substring(0, at.lastIndexOf(':'));
-        if (!address.matches("[0-9.]+")) throw new IllegalArgumentException("say at which of its addresses it carries, such as --carry 10.0.0.2");
-        if (Arrays.stream(one(f, "addresses").split(" ")).noneMatch(a -> a.contains(":" + address + "/"))) throw new IllegalArgumentException(one(f, "name") + " has no address " + address);
+    private record TailscaleInfo(String ip, String certDomain) {}
+
+    /** Ask Tailscale on the target machine for its IPv4 address, and optionally its HTTPS certificate name. */
+    private TailscaleInfo tailscaleInfo(boolean needCert) throws IOException {
+        var ts = windows
+            ? powershell("(tailscale status --json 2>$null) -join ''")
+            : there.run("tailscale status --json 2>/dev/null | tr -d '\\n' | head -c 400000 || true", new byte[0]);
+        if (!ts.contains("\"BackendState\":\"Running\"") && !ts.contains("\"BackendState\": \"Running\"")) {
+            throw new IllegalArgumentException("Tailscale does not run on that machine: tailscale up, there");
+        }
+        var ip = java.util.regex.Pattern.compile("\"TailscaleIPs\":\\s*\\[\\s*\"([0-9.]+)\"").matcher(ts);
+        var name = java.util.regex.Pattern.compile("\"CertDomains\":\\s*\\[\\s*\"([a-z0-9.-]+)\"").matcher(ts);
+        if (!ip.find()) throw new IllegalArgumentException("Tailscale has no IPv4 address on that machine");
+        if (needCert && !name.find()) throw new IllegalArgumentException("Tailscale gives no certificates for that machine: switch them on for your Tailscale, under DNS, HTTPS certificates");
+        return new TailscaleInfo(ip.group(1), needCert ? name.group(1) : (name.find() ? name.group(1) : ""));
+    }
+
+    /** A Tailscale address seen in the machine's interface list, if any (for hints only). */
+    private static String tailscaleAddressIn(Map<String, List<String>> f) {
+        for (var entry : one(f, "addresses").split(" ")) {
+            int colon = entry.indexOf(':');
+            if (colon <= 0) continue;
+            var iface = entry.substring(0, colon).toLowerCase();
+            var ip = entry.substring(colon + 1).replaceFirst("/.*$", "");
+            if (iface.contains("tailscale") && ip.matches("[0-9.]+")) return ip;
+        }
+        return "";
+    }
+
+    private String carryAt(Map<String, String> options, Map<String, List<String>> f, boolean newer) throws IOException {
+        if (!options.containsKey("carry")) {
+            if (options.containsKey("tailscale")) throw new IllegalArgumentException("--tailscale goes with --carry when installing, or with hermod page, rooms, space or lend");
+            return "";
+        }
+        var raw = options.get("carry").trim();
+        if (raw.isEmpty()) throw new IllegalArgumentException("say at which of its addresses it carries, such as --carry 10.0.0.2");
+        var parts = raw.split(",", -1);
+        if (parts.length > 4) throw new IllegalArgumentException("at most four addresses for --carry, such as --carry 10.0.0.2,100.64.0.2");
+        var lastPart = parts[parts.length - 1];
+        var defaultPort = lastPart.contains(":") ? lastPart.substring(lastPart.lastIndexOf(':') + 1) : PORT;
+        if (!defaultPort.matches("[0-9]{1,5}")) throw new IllegalArgumentException("say at which of its addresses it carries, such as --carry 10.0.0.2");
+        var ips = new ArrayList<String>();
+        for (var part : parts) {
+            var p = part.trim();
+            var address = p.contains(":") ? p.substring(0, p.lastIndexOf(':')) : p;
+            var port = p.contains(":") ? p.substring(p.lastIndexOf(':') + 1) : defaultPort;
+            if (!address.matches("[0-9.]+") || !port.matches("[0-9]{1,5}")) throw new IllegalArgumentException("say at which of its addresses it carries, such as --carry 10.0.0.2 or --carry 10.0.0.2,100.64.0.2");
+            if (!port.equals(defaultPort)) throw new IllegalArgumentException("all addresses of --carry use the same port");
+            if (ips.contains(address)) throw new IllegalArgumentException("the address " + address + " is listed more than once");
+            ips.add(address);
+        }
+        if (options.containsKey("tailscale")) {
+            var tsIp = tailscaleInfo(false).ip();
+            if (!ips.contains(tsIp)) {
+                if (ips.size() >= 4) throw new IllegalArgumentException("at most four addresses for --carry");
+                ips.add(tsIp);
+            }
+        }
+        for (var address : ips) {
+            if (Arrays.stream(one(f, "addresses").split(" ")).noneMatch(a -> a.contains(":" + address + "/"))) throw new IllegalArgumentException(one(f, "name") + " has no address " + address);
+        }
         if (!newer && !one(f, "taken").isEmpty()) throw new IllegalArgumentException("somebody listens on " + one(f, "taken") + " there already");
-        return at;
+        return ips.stream().map(ip -> ip + ":" + defaultPort).collect(Collectors.joining(","));
     }
 
     private Path server(Map<String, String> options, String processor, boolean windows) throws IOException {
@@ -565,11 +632,14 @@ final class Install {
         here.ask("carriers", Map.of()).path("carriers").forEach(all::add);
         for (var c : all) {
             var at = c.path("at").asText();
-            var address = at.substring(0, at.lastIndexOf(':'));
-            var rest = all.stream().map(o -> o.path("at").asText()).filter(o -> !o.equals(at)).map(o -> o.substring(0, o.lastIndexOf(':'))).collect(Collectors.joining(" "));
+            var entries = at.split(",");
+            var port = entries[0].substring(entries[0].lastIndexOf(':') + 1);
+            var addresses = Arrays.stream(entries).map(e -> e.substring(0, e.lastIndexOf(':'))).collect(Collectors.joining(","));
+            var rest = all.stream().map(o -> o.path("at").asText()).filter(o -> !o.equals(at))
+                .map(o -> o.split(",")[0]).map(a -> a.substring(0, a.lastIndexOf(':'))).collect(Collectors.joining(" "));
             var shell = others.get(c.path("host").asText());
-            if (shell == null) { say.accept("the firewall of " + c.path("name").asText() + " is not known here; there: sudo sh /opt/hermod/firewall.sh add " + address + " " + at.substring(at.lastIndexOf(':') + 1) + " " + rest); continue; }
-            var said = wall(shell, "add " + address + " " + at.substring(at.lastIndexOf(':') + 1) + " " + rest);
+            if (shell == null) { say.accept("the firewall of " + c.path("name").asText() + " is not known here; there: sudo sh /opt/hermod/firewall.sh add " + addresses + " " + port + (rest.isEmpty() ? "" : " " + rest)); continue; }
+            var said = wall(shell, "add " + addresses + " " + port + (rest.isEmpty() ? "" : " " + rest));
             if (!said.isEmpty()) say.accept("firewall of " + c.path("name").asText() + ":\n  " + said.replace("\n", "\n  "));
         }
     }
@@ -592,7 +662,7 @@ final class Install {
         }
         var in = options.get("in").replaceFirst(windows ? "\\\\+$" : "/+$", "");
         if (windows ? !in.matches("[A-Za-z]:(\\\\[^\\p{Cntrl}'\"%<>|?*:/\\\\]+)*") : !in.matches("/[^\\p{Cntrl}'\"%\\\\]+")) throw new IllegalArgumentException("say the whole path of the folder, such as " + (windows ? "D:\\pool" : "/mnt/pool"));
-        var at = address(machine, options);
+        var at = withTailscale(address(machine, options), options);
         var folders = !options.containsKey("folders") ? "" : options.get("folders").matches("[0-9]{2,5}") ? options.get("folders") : Integer.toString(Syncthing.PORT);
         if (!folders.isEmpty() && (windows ? powershell("if (Test-Path \"$env:ProgramFiles\\hermod\\syncthing.exe\") { 'yes' } else { 'no' }") : there.run("test -x /opt/hermod/syncthing && echo yes || echo no", new byte[0])).strip().equals("no")) {
             throw new IllegalArgumentException("there is no Syncthing on that machine to carry folders. Fetch it here, and install once more: ./scripts/fetch-syncthing.sh" + (windows ? " windows-amd64" : "") + ", then hermod install " + (machine.isEmpty() ? "--here" : machine));
@@ -603,10 +673,10 @@ final class Install {
         // On Windows nothing holds the service to an amount of memory, and Syncthing is a program of its own beside it.
         if (!folders.isEmpty() && !windows) say.accept("Syncthing runs under the service there from now on, which may take up to 1 GB of memory for it and no longer 256 MB.");
         var said = there.run(hermod("share-space") + " --in " + quoted(dir) + " --up-to " + quoted(options.get("up-to")) + " --at " + at + (folders.isEmpty() ? "" : " --folders " + folders), new byte[0]).strip().split(" ", 3);
-        if (said.length != 3 || !said[0].matches("[0-9.]+") || !said[1].matches("[0-9]+")) throw new IOException("that was not understood: " + String.join(" ", said));
-        openFor("space", said[0], said[1]);
+        if (said.length != 3 || !said[0].matches("[0-9.,]+") || !said[1].matches("[0-9]+")) throw new IOException("that was not understood: " + String.join(" ", said));
+        openFor("space", said[0].replace(',', ' '), said[1]);
         if (folders.isEmpty()) wall(there, "no-folders");
-        else openFor("folders", said[0], folders);
+        else openFor("folders", said[0].replace(',', ' '), folders);
         say.accept(said[2]);
     }
 
@@ -631,9 +701,32 @@ final class Install {
     private String address(String machine, Map<String, String> options) throws IOException {
         var at = options.getOrDefault("at", "");
         for (var c : here.ask("carriers", Map.of()).path("carriers")) {
-            if (at.isEmpty() && (machine.isEmpty() ? c.path("here").asBoolean() : c.path("name").asText().equalsIgnoreCase(machine))) at = c.path("at").asText().replaceFirst(":[0-9]+$", "");
+            if (at.isEmpty() && (machine.isEmpty() ? c.path("here").asBoolean() : c.path("name").asText().equalsIgnoreCase(machine))) {
+                at = Arrays.stream(c.path("at").asText().split(",")).map(e -> e.replaceFirst(":[0-9]+$", "")).collect(Collectors.joining(","));
+            }
         }
         if (!at.matches("[0-9.]+(,[0-9.]+){0,3}(:[0-9]{1,5})?")) throw new IllegalArgumentException("say at which of its addresses, one that the others reach: --at 10.0.0.2");
+        return at;
+    }
+
+    /** Appends the machine's Tailscale IPv4 address when {@code --tailscale} is set, preserving any trailing {@code :port}. */
+    private String withTailscale(String at, Map<String, String> options) throws IOException {
+        if (!options.containsKey("tailscale")) return at;
+        var tsIp = tailscaleInfo(false).ip();
+        var port = at.replaceFirst("^[^:]*", "");
+        var addresses = at.replaceFirst(":[0-9]+$", "");
+        var list = new ArrayList<>(List.of(addresses.split(",")));
+        if (!list.contains(tsIp)) {
+            if (list.size() >= 4) throw new IllegalArgumentException("at most four addresses");
+            list.add(tsIp);
+        }
+        return String.join(",", list) + port;
+    }
+
+    /** Validated reachable IPv4 address list for lending a device (with optional {@code --tailscale}). */
+    private String lendAddresses(String machine, Map<String, String> options) throws IOException {
+        var at = withTailscale(address(machine, options), options).replaceFirst(":[0-9]+$", "");
+        if (!Pipes.isReachableList(at)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
         return at;
     }
 
@@ -663,7 +756,7 @@ final class Install {
         long gigabytes = Operations.bytes(options.getOrDefault("disk", "20G")) / 1_000_000_000L;
         if (!most.matches("[1-9][0-9]{0,1}|100") || !cpus.matches("[1-9][0-9]{0,2}") || megabytes < 256 || gigabytes < 1) throw new IllegalArgumentException("--up-to is a number up to 100, --cpus a number, --memory at least 1G and --disk at least 1G");
         // The first address is the one at home. A second one, such as the machine's in Tailscale, is for whoever is elsewhere.
-        var addresses = address(machine, options).replaceFirst(":.*", "").split(",");
+        var addresses = withTailscale(address(machine, options), options).replaceFirst(":.*", "").split(",");
         if (addresses.length > 2 || addresses.length == 2 && addresses[0].equals(addresses[1])) throw new IllegalArgumentException("one address at home, and at most a second one for whoever is not at home: --at 10.0.0.2,100.64.0.2");
         var at = addresses[0];
         var outside = addresses.length == 2 ? addresses[1] : "";
@@ -855,8 +948,7 @@ final class Install {
         if (mac) {
             if (!OnAMac.LENDS.contains(sort)) throw new IllegalArgumentException(OnAMac.LENDS_ONLY);
             var whose = Senses.isSense(sort) ? personOfTheHouse(options.getOrDefault("whose", "")) : null;
-            var reached = address(machine, options).replaceFirst(":.*", "").split(",")[0];
-            if (!Pipes.isReachable(reached)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+            var reached = lendAddresses(machine, options);
             if (whose != null) { ofAMac(machine).lendSense(sort, which, name, reached, hermod("share-device"), whose.id(), whose.name(), options); return; }
             ofAMac(machine).lend(sort, name, reached, hermod("share-device"));
             return;
@@ -867,8 +959,7 @@ final class Install {
         boolean any = options.containsKey("whatever-it-is");
         var plugged = lookAtDevices(machine);
         var id = which(machine, plugged, which);
-        var at = address(machine, options).replaceFirst(":.*", "").split(",")[0];
-        if (!Pipes.isReachable(at)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+        var at = lendAddresses(machine, options);
         var where = called(machine);
         var called = called(machine);
         say.accept("This will make on " + where + ":");
@@ -922,8 +1013,7 @@ final class Install {
         var called = called(machine);
         boolean lookLater = printer && brings.contains("cups-client"); // nothing there can say which queues it has, until that came
         if (printer && !lookLater) queueIsThere(where, which);
-        var at = address(machine, options).replaceFirst(":.*", "").split(",")[0];
-        if (!Pipes.isReachable(at)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+        var at = lendAddresses(machine, options);
         say.accept("This will make on " + where + ":");
         if (!brings.isEmpty()) say.accept("  " + brings + " from its own package archive.");
         if (!printer) {
@@ -995,8 +1085,7 @@ final class Install {
         var where = called(machine);
         var id = which(machine, plugged, which);
         if (plugged.stream().noneMatch(p -> p.id().equals(id))) throw new IllegalArgumentException("plug it into " + where + " first: it is known by the port that it is in, besides what it says that it is");
-        var at = address(machine, options).replaceFirst(":.*", "").split(",")[0];
-        if (!Pipes.isReachable(at)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+        var at = lendAddresses(machine, options);
         var is = plugged.stream().filter(p -> p.id().equals(id)).findFirst().map(Plugged::name).orElse("");
         say.accept("It is " + (is.isEmpty() ? id : is + " (" + id + ")") + ", in the port of " + where + " that it is in now. Plugged in elsewhere, it is not lent until it is set up again.");
         say.accept("This will make on " + where + ":");
@@ -1094,8 +1183,7 @@ final class Install {
         var it = whichSense(where, sort, which);
         // As it goes to a helper as root: checked by the rule that the service has for it, before anything is said or done.
         if (!it.matches(sort.equals("camera") ? "video[0-9]{1,3}" : "hw:[A-Za-z][A-Za-z0-9_-]{0,14},[0-9]{1,2}")) throw new IllegalArgumentException(where + " calls it '" + it + "', and that is no name of a " + sort + " that can be used here");
-        var at = address(machine, options).replaceFirst(":.*", "").split(",")[0];
-        if (!Pipes.isReachable(at)) throw new IllegalArgumentException("say at which of its addresses the other machines reach it: --at 10.0.0.2");
+        var at = lendAddresses(machine, options);
         boolean camera = sort.equals("camera");
         var called = senses.stream().filter(p -> p.id().equals(it)).findFirst().map(Plugged::name).orElse("");
         say.accept("It is this " + sort + " of " + where + ": " + (called.isEmpty() ? it : called + " (" + it + " now)") + ".");
@@ -1312,22 +1400,18 @@ final class Install {
         if (windows && options.containsKey("tailscale")) throw new IllegalArgumentException("a Windows machine serves the page under the house's own certificate in this version; --tailscale is for a Linux machine");
         if (options.containsKey("tailscale")) {
             // A certificate that phones believe by themselves is for a name, and Tailscale has one for each machine in it.
-            var ts = there.run("tailscale status --json 2>/dev/null | tr -d '\\n' | head -c 400000 || true", new byte[0]);
-            var name = java.util.regex.Pattern.compile("\"CertDomains\":\\s*\\[\\s*\"([a-z0-9.-]+)\"").matcher(ts);
-            var ip = java.util.regex.Pattern.compile("\"TailscaleIPs\":\\s*\\[\\s*\"([0-9.]+)\"").matcher(ts);
-            if (!ts.contains("\"BackendState\":\"Running\"") && !ts.contains("\"BackendState\": \"Running\"")) throw new IllegalArgumentException("Tailscale does not run on that machine: tailscale up, there");
-            if (!name.find() || !ip.find()) throw new IllegalArgumentException("Tailscale gives no certificates for that machine: switch them on for your Tailscale, under DNS, HTTPS certificates");
-            say.accept("This asks Tailscale for a certificate for " + name.group(1) + ", which phones believe without a warning if they are in your Tailscale.");
+            var ts = tailscaleInfo(true);
+            say.accept("This asks Tailscale for a certificate for " + ts.certDomain() + ", which phones believe without a warning if they are in your Tailscale.");
             say.accept("That name is then in the public lists of certificates, for good, where anybody can read it. A timer of the system has it renewed.");
             if (!type.apply("Go on? (yes) ").strip().equals("yes")) { say.accept("left as it was"); return; }
-            var files = there.run(asRoot() + "/opt/hermod/page-cert.sh " + quoted(name.group(1)), new byte[0]).strip().split(" ");
+            var files = there.run(asRoot() + "/opt/hermod/page-cert.sh " + quoted(ts.certDomain()), new byte[0]).strip().split(" ");
             if (files.length != 2 || !files[0].startsWith("/etc/hermod/")) throw new IOException("that was not understood: " + String.join(" ", files));
             var port = at.replaceFirst("^[^:]*", "");
             var addresses = at.replaceFirst(":[0-9]+$", "");
-            if (!List.of(addresses.split(",")).contains(ip.group(1))) addresses += "," + ip.group(1);
-            else if (!addresses.endsWith(ip.group(1))) throw new IllegalArgumentException("say its address in Tailscale last: --at " + addresses.replace("," + ip.group(1), "").replace(ip.group(1) + ",", "") + "," + ip.group(1));
+            if (!List.of(addresses.split(",")).contains(ts.ip())) addresses += "," + ts.ip();
+            else if (!addresses.endsWith(ts.ip())) throw new IllegalArgumentException("say its address in Tailscale last: --at " + addresses.replace("," + ts.ip(), "").replace(ts.ip() + ",", "") + "," + ts.ip());
             at = addresses + port;
-            outside = " --outside-name " + quoted(name.group(1)) + " --outside-certificate " + quoted(files[0]) + " --outside-key " + quoted(files[1]);
+            outside = " --outside-name " + quoted(ts.certDomain()) + " --outside-certificate " + quoted(files[0]) + " --outside-key " + quoted(files[1]);
         }
         var command = new StringBuilder(hermod("serve-page")).append(" --at ").append(at).append(outside);
         for (var o : List.of("name", "certificate", "key")) if (options.containsKey(o)) command.append(" --").append(o).append(' ').append(quoted(options.get(o)));

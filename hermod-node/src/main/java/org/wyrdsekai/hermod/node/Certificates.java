@@ -57,16 +57,26 @@ final class Certificates {
 
     /** An authority that may vouch for that one address or name, and for nothing else (RFC 5280, 4.2.1.10). */
     static X509Certificate authority(KeyPair key, String subject, String host, int days) throws GeneralSecurityException, IOException {
+        return authority(key, subject, List.of(host), days);
+    }
+
+    /** An authority that may vouch for these addresses or one name, and for nothing else (RFC 5280, 4.2.1.10). */
+    static X509Certificate authority(KeyPair key, String subject, List<String> hosts, int days) throws GeneralSecurityException, IOException {
         return signed(384, subject, key.getPublic(), new X500Principal(subject), key.getPrivate(), days,
             extension(BASIC, true, der(0x30, TRUE, der(0x02, new byte[]{0}))), // it may vouch for others, and none of those for more
             extension(USAGE, true, new byte[]{0x03, 0x02, 0x02, 0x04}),        // for signing certificates
-            extension(ONLY, true, onlyFor(host)), keyId(key.getPublic()));
+            extension(ONLY, true, onlyFor(hosts)), keyId(key.getPublic()));
     }
 
     /** What an authority vouches for: a server at that address or name. */
     static X509Certificate server(PublicKey key, String subject, String host, X509Certificate authority, PrivateKey authoritysKey, int days) throws GeneralSecurityException, IOException {
+        return server(key, subject, List.of(host), authority, authoritysKey, days);
+    }
+
+    /** What an authority vouches for: a server at these addresses or names. */
+    static X509Certificate server(PublicKey key, String subject, List<String> hosts, X509Certificate authority, PrivateKey authoritysKey, int days) throws GeneralSecurityException, IOException {
         return signed(384, subject, key, authority.getSubjectX500Principal(), authoritysKey, days,
-            names(List.of(host)),
+            names(hosts),
             extension(FOR, false, der(0x30, oid("1.3.6.1.5.5.7.3.1"))),        // to be a server
             extension(USAGE, true, new byte[]{0x03, 0x02, 0x07, (byte) 0x80}), // for signing what it says
             keyId(key), extension(BY_KEY, false, der(0x30, der(0x80, digest(authority.getPublicKey())))));
@@ -121,11 +131,18 @@ final class Certificates {
 
     /**
      * A limit for addresses says nothing of names, and one for names nothing of addresses, so there is one for each:
-     * this address and no name that there can be, or this name and no address.
+     * these addresses and no name that there can be, or these names and no address.
      */
-    private static byte[] onlyFor(String host) throws IOException {
-        if (isAddress(host)) return der(0x30, der(0xa0, der(0x30, der(0x87, network(host, 0xff))), der(0x30, der(0x82, NO_NAME.getBytes(StandardCharsets.US_ASCII)))));
-        return der(0x30, der(0xa0, der(0x30, der(0x82, host.getBytes(StandardCharsets.US_ASCII)))), der(0xa1, der(0x30, der(0x87, network("0.0.0.0", 0))), der(0x30, der(0x87, network("::", 0)))));
+    private static byte[] onlyFor(List<String> hosts) throws IOException {
+        if (hosts.stream().allMatch(Certificates::isAddress)) {
+            var permitted = new ByteArrayOutputStream();
+            for (var h : hosts) permitted.writeBytes(der(0x30, der(0x87, network(h, 0xff))));
+            permitted.writeBytes(der(0x30, der(0x82, NO_NAME.getBytes(StandardCharsets.US_ASCII))));
+            return der(0x30, der(0xa0, permitted.toByteArray()));
+        }
+        var permitted = new ByteArrayOutputStream();
+        for (var h : hosts) permitted.writeBytes(der(0x30, der(0x82, h.getBytes(StandardCharsets.US_ASCII))));
+        return der(0x30, der(0xa0, permitted.toByteArray()), der(0xa1, der(0x30, der(0x87, network("0.0.0.0", 0))), der(0x30, der(0x87, network("::", 0)))));
     }
 
     private static byte[] network(String address, int mask) throws IOException {

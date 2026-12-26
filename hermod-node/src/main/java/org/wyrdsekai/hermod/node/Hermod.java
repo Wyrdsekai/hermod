@@ -98,12 +98,12 @@ public final class Hermod {
         hermod back                                  which copies there are
         hermod back <folder or file> [--of 2026-12-01] [--to <folder>] [--from <machine>]
                                                      have it as it was, beside what is there; --test compares some files
-        hermod space <machine> --in <folder> --up-to 2T [--at <its address>] [--folders]
+        hermod space <machine> --in <folder> --up-to 2T [--at <its addresses>] [--tailscale] [--folders]
                                                      that machine lends space in a folder of a disk; --not to stop;
                                                      --folders: people's own devices can bring folders there too
                                                      to let somebody use it: hermod allow Kim tank/storage --up-to 100G
         hermod kept [machine]                        who keeps how much there; --drop <person> at that machine
-        hermod rooms <machine> --up-to 3 [--cpus 2] [--memory 4G] [--disk 20G] [--card] [--at <its addresses>]
+        hermod rooms <machine> --up-to 3 [--cpus 2] [--memory 4G] [--disk 20G] [--card] [--at <its addresses>] [--tailscale]
                                                      that machine gives rooms: places of their own for people to run
                                                      programs in, which reach the internet and nothing at home; --card:
                                                      with its graphics card for whoever may use it; --not to stop, and
@@ -168,29 +168,29 @@ public final class Hermod {
         hermod devices [--on <machine>]              what this machine lends, each free or in use, and what you have
                                                      borrowed here; of another machine what it lends that you may use, and
                                                      which cameras and microphones there are yours and who has them now
-        hermod lend <machine> usb <maker:product, or what 'hermod look <machine>' calls it> --as <name> [--at <its address>] [--whatever-it-is]
+        hermod lend <machine> usb <maker:product, or what 'hermod look <machine>' calls it> --as <name> [--at <its addresses>] [--tailscale] [--whatever-it-is]
                                                      that machine lends a USB device that is plugged into it, under a name
                                                      of your choice; it looks and asks first. Storage, a printer, a scanner,
                                                      sound that only plays; --whatever-it-is: of any other kind too. Never a
                                                      keyboard, a mouse, a hub, Bluetooth, a reader for smart cards, a camera
                                                      or a microphone, a disk that is in use there or what its network goes
                                                      through. --not <name> to stop, and --not --remove to take all of it off
-        hermod lend <machine> printer <queue> --as <name> [--at <its address>]
-        hermod lend <machine> speakers --as <name> [--at <its address>]
-        hermod lend <machine> screen --as <name> [--at <its address>]
+        hermod lend <machine> printer <queue> --as <name> [--at <its addresses>] [--tailscale]
+        hermod lend <machine> speakers --as <name> [--at <its addresses>] [--tailscale]
+        hermod lend <machine> screen --as <name> [--at <its addresses>] [--tailscale]
                                                      the same for a printer of that machine, by the name of its queue there;
                                                      for its sound; and for its screen with its sound. What is played or shown
                                                      plays and shows in the session of whoever is logged in there. A Mac
                                                      lends these last two, a camera and a microphone, and nothing else
-        hermod lend <machine> camera --as <name> --whose <person> [--device video0] [--no-asking] [--at <its address>]
-        hermod lend <machine> microphone --as <name> --whose <person> [--device hw:Webcam,0] [--no-asking] [--at <its address>]
+        hermod lend <machine> camera --as <name> --whose <person> [--device video0] [--no-asking] [--at <its addresses>] [--tailscale]
+        hermod lend <machine> microphone --as <name> --whose <person> [--device hw:Webcam,0] [--no-asking] [--at <its addresses>] [--tailscale]
                                                      a camera or a microphone of that machine, as that person's own: they alone
                                                      can give it, and nobody is told that it is there. --no-asking: they are told
                                                      of nobody who asks for it. Of a Mac: --device built-in, or usb, and
                                                      --account <name>, that person's account there, if it is not the one that
                                                      is at its screen now
-        hermod lend <machine> storage <maker:product, or its name> --as <name> [--slot 2] [--part 1] [--at <its address>] [--whatever-it-is]
-        hermod lend <machine> scanner <maker:product, or its name> --as <name> [--at <its address>]
+        hermod lend <machine> storage <maker:product, or its name> --as <name> [--slot 2] [--part 1] [--at <its addresses>] [--tailscale] [--whatever-it-is]
+        hermod lend <machine> scanner <maker:product, or its name> --as <name> [--at <its addresses>] [--tailscale]
                                                      what is on a stick, a disk or a card in a reader that is plugged into that
                                                      machine now; or a scanner. The machine does what whoever borrows it asks, and
                                                      only the files, or the picture, cross. For reading only, unless you say
@@ -226,7 +226,7 @@ public final class Hermod {
         hermod measure <card>                        five minutes with nobody at the screen, to know what 'nobody' looks like
 
         hermod install --here                        put hermod on this machine, or a newer one over the older
-        hermod install <ssh name> [--carry <its address>] [--share 0] [--runners llama-server] [--models <address>]
+        hermod install <ssh name> [--carry <its addresses>] [--tailscale] [--share 0] [--runners llama-server] [--models <address>]
                        [--me] [--comes-and-goes] [--cores 0-3]
                                                      put it on another and that into the house; it looks and asks first.
                                                      --me: you are known there too, with a key of its own and your PIN;
@@ -369,7 +369,7 @@ public final class Hermod {
                     if (java.nio.file.Files.isRegularFile(file)) { options.put("key", java.nio.file.Files.readString(file).strip()); options.put("pin", secret("Your PIN: ")); }
                     else throw new IllegalArgumentException("there is no key at " + file + ". Make one: ssh-keygen -t ed25519");
                 }
-                System.out.print(room(ask("room", options)));
+                System.out.print(room(ask("room", options), true));
             }
             case "lend" -> { // that a machine lends a device that is plugged into it, or no more: somebody who can become root there says so
                 if (words.size() < 2) throw new Usage("hermod lend <machine> usb <maker:product, or what 'hermod look <machine>' calls it> --as <name> [--at <its address>] [--whatever-it-is]\n       hermod lend <machine> --not <name>, or --not --remove");
@@ -791,7 +791,10 @@ public final class Hermod {
     }
 
     /** Somebody's rooms on the machines that give them, as they see it. */
-    static String room(JsonNode all) {
+    static String room(JsonNode all) { return room(all, false); }
+
+    /** @param probe when true and a room has both a home and an outside address, put whichever answers right now first */
+    static String room(JsonNode all, boolean probe) {
         var out = new StringBuilder();
         for (var m : all.path("machines")) {
             var name = m.path("machine").asText();
@@ -801,10 +804,17 @@ public final class Hermod {
             }
             out.append("your room on ").append(name).append(m.path("runs").asBoolean() ? " runs" : " is stopped; hermod room --open starts it again").append(": ").append(m.path("cpus").asInt()).append(" processors, ")
                 .append(memory(m.path("megabytes").asLong())).append(" of memory, ").append(m.path("gigabytes").asLong()).append(" GB of disk").append(m.path("card").asBoolean() ? ", and the card of " + name : "").append('\n');
-            if (m.path("runs").asBoolean()) out.append("  to come in:  ssh -p ").append(m.path("port").asInt()).append(' ').append(m.path("user").asText()).append('@').append(m.path("address").asText())
-                .append(m.path("outside").asText().isEmpty() ? "" : "\n  not at home: ssh -p " + m.path("port").asInt() + ' ' + m.path("user").asText() + '@' + m.path("outside").asText())
-                .append(m.path("key").asText().isEmpty() ? "" : "\n  The first time, ssh shows the key of what answers. Yours is " + m.path("key").asText())
-                .append("\n  It reaches the internet, and nothing of the house. Whoever runs ").append(name).append(" can see what runs in it.\n");
+            if (m.path("runs").asBoolean()) {
+                var home = m.path("address").asText();
+                var outside = m.path("outside").asText();
+                int port = m.path("port").asInt();
+                var user = m.path("user").asText();
+                boolean preferOutside = probe && !outside.isEmpty() && outside.equals(Reachable.pick(List.of(home, outside), port));
+                out.append("  to come in:  ssh -p ").append(port).append(' ').append(user).append('@').append(preferOutside ? outside : home)
+                    .append(outside.isEmpty() ? "" : (preferOutside ? "\n  at home:     ssh -p " : "\n  not at home: ssh -p ") + port + ' ' + user + '@' + (preferOutside ? home : outside))
+                    .append(m.path("key").asText().isEmpty() ? "" : "\n  The first time, ssh shows the key of what answers. Yours is " + m.path("key").asText())
+                    .append("\n  It reaches the internet, and nothing of the house. Whoever runs ").append(name).append(" can see what runs in it.\n");
+            }
         }
         return out.toString();
     }
@@ -904,15 +914,19 @@ public final class Hermod {
         var out = new StringBuilder();
         for (var m : all.path("machines")) {
             var name = m.path("machine").asText();
+            var addresses = new ArrayList<String>();
+            if (!m.path("at").asText().isEmpty()) addresses.add(m.path("at").asText());
+            if (m.path("also").isArray()) m.path("also").forEach(a -> { if (a.isTextual() && !a.asText().isEmpty()) addresses.add(a.asText()); });
+            var atText = String.join(", ", addresses);
             out.append(name).append(" carries folders of your own devices, locked: it cannot read them.\n");
             if (m.path("devices").isEmpty()) {
                 out.append("\nTo begin, with the Syncthing app on your phone (Syncthing-Fork on Android, Synctrain on an iPhone) or Syncthing on a computer:\n")
                     .append("  1. Say here which device is yours:  hermod folders --device <the id that the app shows as its own>\n")
-                    .append("  2. In the app, add this machine as a device, at the address ").append(m.path("at").asText()).append(", and mark it there as an untrusted device:\n\n     ").append(m.path("id").asText()).append("\n\n")
+                    .append("  2. In the app, add this machine as a device, at the address ").append(atText).append(", and mark it there as an untrusted device:\n\n     ").append(m.path("id").asText()).append("\n\n")
                     .append(Qr.text(m.path("id").asText()).indent(5))
                     .append("  3. In the app, share a folder with it, and type a password where the app asks for an encryption password for it.\n     Keep the password: with it and the folder's id, a new phone gets everything back.\n");
             } else {
-                out.append("  it is ").append(m.path("id").asText()).append(" at ").append(m.path("at").asText()).append('\n');
+                out.append("  it is ").append(m.path("id").asText()).append(" at ").append(atText).append('\n');
                 out.append("  your devices:\n");
                 for (var d : m.path("devices")) out.append("    ").append(d.path("id").asText()).append(d.path("here").asBoolean() ? "   here now" : "   not here now").append('\n');
             }
