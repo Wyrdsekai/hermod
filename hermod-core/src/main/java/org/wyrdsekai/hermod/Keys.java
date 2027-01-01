@@ -93,11 +93,22 @@ public final class Keys {
         }
     }
 
+    /** Large-field digests, for the test that proves a stream does not hash its large request once a piece. */
+    private static final java.util.concurrent.atomic.LongAdder LARGE_HASHES = new java.util.concurrent.atomic.LongAdder();
+
+    /**
+     * How many fields of at least 1 MB have been hashed in this process. Diagnostic only; nothing is decided by it.
+     *
+     * @return the count of large digests computed so far
+     */
+    public static long largeHashes() { return LARGE_HASHES.sum(); }
+
     static PublicKey publicKey(byte[] spki) throws Exception {
         return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(spki));
     }
 
     static byte[] sha256(byte[] data) {
+        if (data.length >= 1_000_000) LARGE_HASHES.increment();
         try {
             return MessageDigest.getInstance("SHA-256").digest(data);
         } catch (Exception e) {

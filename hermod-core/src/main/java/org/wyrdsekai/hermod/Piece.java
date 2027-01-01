@@ -34,8 +34,20 @@ public record Piece(int version, String houseId, String answersTo, String machin
      * @param text    what was written since the one before
      * @return the piece
      */
-    public static Piece of(TaskEnvelope request, SigningKey machine, long number, String text) {
-        var draft = new Piece(Protocol.VERSION, request.houseId(), request.mark(), machine.id(), number, text, new byte[0]);
+    public static Piece of(TaskEnvelope request, SigningKey machine, long number, String text) { return of(request, request.mark(), machine, number, text); }
+
+    /**
+     * The same, when the caller has already worked out this request's mark for its other pieces.
+     *
+     * @param request     the request
+     * @param requestMark the precomputed request fingerprint ({@link TaskEnvelope#mark()})
+     * @param machine     the key of the machine that was asked
+     * @param number      which piece it is
+     * @param text        what was written since the one before
+     * @return the piece
+     */
+    public static Piece of(TaskEnvelope request, String requestMark, SigningKey machine, long number, String text) {
+        var draft = new Piece(Protocol.VERSION, request.houseId(), requestMark, machine.id(), number, text, new byte[0]);
         return new Piece(draft.version, draft.houseId, draft.answersTo, draft.machineId, number, text, machine.sign(draft.signedBytes()));
     }
 
@@ -58,8 +70,20 @@ public record Piece(int version, String houseId, String answersTo, String machin
      * @param now     the current time
      * @return true if it is
      */
-    public boolean continues(TaskEnvelope request, long next, HouseList list, java.time.Instant now) {
-        if (version != Protocol.VERSION || number != next || !houseId.equals(request.houseId()) || !answersTo.equals(request.mark())
+    public boolean continues(TaskEnvelope request, long next, HouseList list, java.time.Instant now) { return continues(request, request.mark(), next, list, now); }
+
+    /**
+     * The same, with the mark already worked out once for this stream of pieces.
+     *
+     * @param request     the request
+     * @param requestMark the precomputed request fingerprint ({@link TaskEnvelope#mark()})
+     * @param next        the number that the next piece has
+     * @param list        the house's list
+     * @param now         the current time
+     * @return true if it is
+     */
+    public boolean continues(TaskEnvelope request, String requestMark, long next, HouseList list, java.time.Instant now) {
+        if (version != Protocol.VERSION || number != next || !houseId.equals(request.houseId()) || !answersTo.equals(requestMark)
                 || !machineId.equals(request.targetId())) return false;
         var machine = list.machine(machineId, now);
         return machine.good() && Keys.verify(machine.body().key(), signedBytes(), signature);

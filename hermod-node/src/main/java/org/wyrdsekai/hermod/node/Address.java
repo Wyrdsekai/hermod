@@ -12,8 +12,10 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 /**
  * The address for programs: on this machine only, in the form that model servers usually have ({@code /v1/models} and
@@ -24,8 +26,12 @@ final class Address implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(Address.class);
     static final int PORT = 4220;
-    /** What one message of the house can carry, with room for what is around it. */
-    private static final int LARGEST = 700_000;
+    /** A large chat has room for a long context and several pictures; the transport leaves twice as much again for its envelope. */
+    static final int LARGEST_CHAT = 4 * 1024 * 1024;
+    /** A question to the house itself stays small. */
+    private static final int LARGEST_HOUSE = 700_000;
+    /** Only large chats use these: ordinary requests keep the concurrency they had. */
+    private static final int LARGE_CHATS_AT_ONCE = 2;
 
     /** What went wrong, in the numbers that programs know. */
     static final class Refused extends Exception {
@@ -51,6 +57,8 @@ final class Address implements AutoCloseable {
     }
 
     private final HttpServer http;
+    private final Semaphore largeChats = new Semaphore(LARGE_CHATS_AT_ONCE);
+    private final ConcurrentHashMap<String, Semaphore> largeByProgram = new ConcurrentHashMap<>();
     private final ExecutorService threads = Executors.newCachedThreadPool(r -> {
         var t = new Thread(r, "hermod-address");
         t.setDaemon(true);
@@ -75,7 +83,7 @@ final class Address implements AutoCloseable {
 
     int port() { return http.getAddress().getPort(); }
 
-    private static void answer(HttpExchange x, Answers answers) throws IOException, Refused {
+    private void answer(HttpExchange x, Answers answers) throws IOException, Refused {
         var path = x.getRequestURI().getPath().replaceFirst("/$", "");
         var key = Optional.ofNullable(x.getRequestHeaders().getFirst("Authorization")).filter(a -> a.startsWith("Bearer ")).map(a -> a.substring(7).strip()).orElse("");
         var program = answers.whose(key).orElseThrow(() -> new Refused(401, "this address needs the key of a program of this machine: hermod program key <name>"));
@@ -85,31 +93,33 @@ final class Address implements AutoCloseable {
             for (var m : answers.models(program)) data.addObject().put("id", m).put("object", "model").put("owned_by", "house");
             send(x, 200, o.toString().getBytes(StandardCharsets.UTF_8));
         } else if (path.equals("/v1/chat/completions") && x.getRequestMethod().equals("POST")) {
-            var b = x.getRequestBody().readNBytes(LARGEST + 1);
-            if (b.length > LARGEST) throw new Refused(413, "a request may have " + LARGEST / 1000 + " KB here");
-            JsonNode body;
-            try { body = LlamaSwap.JSON.readTree(b); } catch (IOException e) { throw new Refused(400, "the request is not JSON"); }
-            if (body == null || !body.isObject()) throw new Refused(400, "the request is not JSON");
-            if (!body.path("stream").asBoolean()) {
-                send(x, 200, answers.chat(program, body, new String(b, StandardCharsets.UTF_8), null).getBytes(StandardCharsets.UTF_8));
-                return;
+            long declared = declaredLength(x);
+            if (declared > LARGEST_CHAT) throw new Refused(413, "a chat request may have 4 MiB here");
+            if (declared > LARGEST_HOUSE) {
+                withLargeChatPermit(program, () -> {
+                    var b = x.getRequestBody().readNBytes(LARGEST_CHAT + 1);
+                    if (b.length > LARGEST_CHAT) throw new Refused(413, "a chat request may have 4 MiB here");
+                    chat(x, answers, program, parseChat(b), b);
+                });
+            } else {
+                var head = x.getRequestBody().readNBytes(LARGEST_HOUSE + 1);
+                if (head.length <= LARGEST_HOUSE) {
+                    chat(x, answers, program, parseChat(head), head);
+                } else {
+                    withLargeChatPermit(program, () -> {
+                        var rest = x.getRequestBody().readNBytes(LARGEST_CHAT - head.length + 1);
+                        if (head.length + rest.length > LARGEST_CHAT) throw new Refused(413, "a chat request may have 4 MiB here");
+                        var b = new byte[head.length + rest.length];
+                        System.arraycopy(head, 0, b, 0, head.length);
+                        System.arraycopy(rest, 0, b, head.length, rest.length);
+                        chat(x, answers, program, parseChat(b), b);
+                    });
+                }
             }
-            // Asked for piece by piece: each change goes out as it comes from the machine that writes, and the whole ends it.
-            var written = new Written(x, body.path("model").asText(""));
-            String said;
-            try {
-                said = answers.chat(program, body, new String(b, StandardCharsets.UTF_8), written::piece);
-            } catch (Refused e) {
-                if (!written.begun()) throw e;
-                written.failed(e.getMessage()); // what was read cannot be taken back: the stream says why it ends
-                return;
-            }
-            if (written.begun()) written.end(said, body.path("stream_options").path("include_usage").asBoolean());
-            else stream(x, said, body.path("stream_options").path("include_usage").asBoolean());
         } else if (path.startsWith("/v1/house/") && x.getRequestMethod().equals("POST")) {
             var what = path.substring("/v1/house/".length());
-            var b = x.getRequestBody().readNBytes(LARGEST + 1);
-            if (b.length > LARGEST) throw new Refused(413, "a request may have " + LARGEST / 1000 + " KB here");
+            var b = x.getRequestBody().readNBytes(LARGEST_HOUSE + 1);
+            if (b.length > LARGEST_HOUSE) throw new Refused(413, "a request to the house may have 700 KB here");
             var args = new java.util.TreeMap<String, String>();
             if (b.length > 0) {
                 JsonNode body;
@@ -125,6 +135,50 @@ final class Address implements AutoCloseable {
         } else {
             throw new Refused(404, "there is /v1/models, /v1/chat/completions and /v1/house/<what> here");
         }
+    }
+
+    @FunctionalInterface
+    private interface ChatWork { void run() throws IOException, Refused; }
+
+    private static long declaredLength(HttpExchange x) {
+        var raw = x.getRequestHeaders().getFirst("Content-Length");
+        if (raw == null || raw.isBlank()) return -1;
+        try { return Long.parseLong(raw.strip()); } catch (NumberFormatException e) { return -1; }
+    }
+
+    private static JsonNode parseChat(byte[] b) throws Refused {
+        JsonNode body;
+        try { body = LlamaSwap.JSON.readTree(b); } catch (IOException e) { throw new Refused(400, "the request is not JSON"); }
+        if (body == null || !body.isObject()) throw new Refused(400, "the request is not JSON");
+        return body;
+    }
+
+    private void withLargeChatPermit(String program, ChatWork work) throws IOException, Refused {
+        var own = largeByProgram.computeIfAbsent(program, p -> new Semaphore(1));
+        if (!own.tryAcquire()) throw new Refused(429, "this program already has a large chat request running");
+        try {
+            if (!largeChats.tryAcquire()) throw new Refused(429, "two large chat requests are already running on this machine");
+            try { work.run(); } finally { largeChats.release(); }
+        } finally { own.release(); }
+    }
+
+    private static void chat(HttpExchange x, Answers answers, String program, JsonNode body, byte[] b) throws IOException, Refused {
+        if (!body.path("stream").asBoolean()) {
+            send(x, 200, answers.chat(program, body, new String(b, StandardCharsets.UTF_8), null).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        // Asked for piece by piece: each change goes out as it comes from the machine that writes, and the whole ends it.
+        var written = new Written(x, body.path("model").asText(""));
+        String said;
+        try {
+            said = answers.chat(program, body, new String(b, StandardCharsets.UTF_8), written::piece);
+        } catch (Refused e) {
+            if (!written.begun()) throw e;
+            written.failed(e.getMessage()); // what was read cannot be taken back: the stream says why it ends
+            return;
+        }
+        if (written.begun()) written.end(said, body.path("stream_options").path("include_usage").asBoolean());
+        else stream(x, said, body.path("stream_options").path("include_usage").asBoolean());
     }
 
     /**

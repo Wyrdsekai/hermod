@@ -955,8 +955,10 @@ is the most the model may write.
 model is the offer's and the length is the budget, whatever `body` says; only fields that shape the answer are passed
 on (the reference program passes `messages`, `tools`, `tool_choice`, `parallel_tool_calls`, `temperature`, `top_p`,
 `top_k`, `min_p`, `seed`, `stop`, `presence_penalty`, `frequency_penalty`, `repeat_penalty`, `response_format`,
-`chat_template_kwargs` and `reasoning_effort`, and no other); and a picture comes in it as data, because the model
-server would fetch any other address itself.
+`chat_template_kwargs` and `reasoning_effort`, and no other); and a picture or other media comes in it as data,
+because the model server would fetch any other address itself. This holds whether a media field is a text address or
+an object with a `url`. The reference program keeps at most 4 MiB of answer text in UTF-8, across content, reasoning
+and tool calls; a model answer past that fails instead of growing without a bound.
 
 `program.say` is for a program of the house that answers its people. The machine on which the program lives offers it
 as a `service` with `what` = `program ` and the program's name, for as long as the program asks it for work, and runs
@@ -1063,6 +1065,18 @@ written again whenever that changes:
   a request said that its answer goes: one answer, and before it the pieces of that answer (§5), 10,000 at most;
 - each hears `announce` and `news` of all, and `door`, `cancel`, `list` and `reply` with its own id;
 - one that shares also publishes to `used` with its own id, and hears it of all.
+
+Every carrier's settings say `max_payload: 8388608` (8 MiB), for one whole JSON message, request, answer or piece.
+Before publishing a request, the reference transport measures its exact encoded bytes against the connected server's
+reported limit. One that does not fit fails at once and is not tried at another machine: another door cannot make the
+same request smaller. The message says to upgrade every carrier. This is a fact about the connected server, not proof
+that every carrier on the way has the new setting, so carriers are upgraded first. An answer whose encoded form would
+not fit is replaced at the answering door by a small signed failure, after its real use is settled; a piece that would
+not fit is left out, and the whole answer still decides.
+
+The reference program's address takes a chat request of at most 4 MiB and a house question of at most 700,000 bytes.
+Only chats over 700,000 bytes use its two large-chat places, one for a program at a time. These are local limits, not
+fields of the protocol.
 
 Two carriers connect to each other on a port 2000 higher than the one the others use, and accept only each other's
 certificates. A carrier that was off when another was added does not know that one, so it refuses it and stays alone.

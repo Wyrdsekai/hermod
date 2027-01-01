@@ -70,7 +70,10 @@ Hermod finds a machine that lends such a model and is free, and brings back the 
 graphics card yet, the first answer takes longer, because the model has to be loaded.
 
 If every machine says no, you are told why: the card is busy, you were not given that model, or your limit for the day
-is used up.
+is used up. A program can send a chat request of up to 4 MiB through its local address, so a long coding context or
+several pictures can travel in one request. Pictures and other media must be inside the request as data, not addresses
+for the model server to fetch. Two such large chats run on one machine at once, and one program has one at a time;
+smaller chats are not held to those two places. [PROGRAMS.md](PROGRAMS.md#the-address) gives the exact limits.
 
 ## Keep a graphics card for yourself
 

@@ -138,7 +138,19 @@ public final class DoorWire {
      * @param pieces  carries one piece, as JSON, to where the answer goes; nothing when there is no way to
      * @return the signed answer, as JSON
      */
-    public static byte[] answer(byte[] request, LocalDoor ownDoor, java.util.function.Consumer<byte[]> pieces) {
+    public static byte[] answer(byte[] request, LocalDoor ownDoor, java.util.function.Consumer<byte[]> pieces) { return answer(request, ownDoor, pieces, 0, null); }
+
+    /**
+     * The same, with a bound on the encoded answer. The door settles actual use before making a small failure.
+     *
+     * @param request      the incoming request, as JSON
+     * @param ownDoor      the door answering this request
+     * @param pieces       carries one piece, as JSON, to where the answer goes; nothing when there is no way to
+     * @param largestReply maximum encoded answer size in bytes, or {@code <= 0} for unbounded
+     * @param encodedSize  measures the encoded wire size of a reply
+     * @return the signed answer, as JSON
+     */
+    public static byte[] answer(byte[] request, LocalDoor ownDoor, java.util.function.Consumer<byte[]> pieces, long largestReply, java.util.function.ToLongFunction<Reply> encodedSize) {
         TaskEnvelope envelope = null;
         try {
             envelope = decodeEnvelope(request);
@@ -146,9 +158,13 @@ public final class DoorWire {
             // refused below
         }
         try {
-            return encodeReply(envelope == null ? ownDoor.unreadable() : ownDoor.answer(envelope, pieces == null ? null : p -> {
-                try { pieces.accept(encodePiece(p)); } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
-            }));
+            return encodeReply(envelope == null ? ownDoor.unreadable() : largestReply > 0
+                ? ownDoor.answer(envelope, pieces == null ? null : p -> {
+                    try { pieces.accept(encodePiece(p)); } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
+                }, largestReply, encodedSize)
+                : ownDoor.answer(envelope, pieces == null ? null : p -> {
+                    try { pieces.accept(encodePiece(p)); } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
+                }));
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }

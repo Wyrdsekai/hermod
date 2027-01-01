@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.4.2 (2027-01-01)
+
+**In short:** programs that talk to a lent model through Hermod's local OpenAI-compatible address can now send chat
+requests up to 4 MiB — large enough for long coding contexts and several pictures — while smaller chats and house
+questions keep their fast path and strict bounds.
+
+### New things you can do
+
+**Send long coding contexts and multi-image chats to lent models (up to 4 MiB).** Previously, chat requests through a
+program's local OpenAI-compatible address (`POST /v1/chat/completions`) shared the 700,000-byte message limit used for
+ordinary house questions. Coding tools and multimodal chats regularly exceed that. Requests up to 4 MiB now travel
+whole to the lent model, while ordinary house questions keep their 700,000-byte limit.
+
+**Large chats stay bounded and do not starve smaller ones.** Up to two large chats (over 700,000 bytes) can run on one
+machine at once, at most one per program, and the server checks `Content-Length` and acquires those places before
+reading or parsing the full request body. Smaller chats never wait on those places.
+
+**Clearer failure when a carrier has not been updated yet.** Every Hermod-managed message server (`nats-server`) now
+sets an 8 MiB message limit. If a 0.4.2 computer sends a large signed chat through an older 0.4.1 carrier whose
+message limit is smaller, it fails at once with HTTP `413` telling you to update every carrier, rather than returning a
+misleading busy answer.
+
+### Fixes and hardening
+
+- **Bounded model answers.** Model answers returned from a lent llama-swap server are bounded at 4 MiB of text across
+  content, reasoning and tool calls (with up to 128 tool-call entries and byte-bounded SSE line reads before JSON
+  parsing). An oversized answer returns a prompt signed failure instead of disappearing on the wire.
+- **Media must arrive as inline data in every shape.** Pictures and other media in chat requests are accepted only as
+  inline `data:` URLs whether the field is a plain text string or an object carrying a `url` key; remote HTTP/file
+  addresses are refused in both forms.
+
+### How this version was tested
+
+**Tried on real computers and programs:**
+
+- Full `hermod-core` (304 tests), `hermod-nats` (38 unit tests + 9 real-carrier tests against a live 8 MiB `nats-server`
+  2.15.4), and `hermod-node` (54 tests across Unix-domain sockets and clustered live `nats-server` 2.15.4, including
+  large-chat concurrency permits, pre-parse `413` rejection, bounded SSE answer streaming, and mixed old/new carrier
+  `413` reporting) on Linux x86-64.
+- Static module, zero-dependency, native-image reflection metadata (`ours.json`), and clean OSS export dry run
+  (`scripts/export-oss.sh --quick`, 0 Javadoc warnings, 0 HIGH scan findings).
+
+**Not tried on real hardware.** These may well work, but nobody has checked for 0.4.2 specifically:
+
+- Windows, macOS, and the Android/iPhone apps (unchanged in 0.4.2; phone and device-loan code was not modified).
+- Rebuilding the Linux native binary (`--native`) after the reflection list update (`Mesh$PayloadTooLarge` was added to
+  `ours.json` and passed `checkNativeList`).
+
+### Updating from 0.4.1
+
+Install 0.4.2 over 0.4.1 as usual ([INSTALL.md](INSTALL.md#a-newer-version)). **Update every carrier computer first**
+so the message server's 8 MiB limit is active before programs send large chats over 700,000 bytes. Ordinary house
+questions and chats under 700,000 bytes continue to work between 0.4.1 and 0.4.2 computers while you update.
+
+### Technical notes
+
+For people who look after the computers, and for programmers.
+
+- **Protocol stays at version 3.** Request and answer wire forms are unchanged; `Carriers.MAX_PAYLOAD` moves to 8 MiB
+  to carry a signed, wrapped 4 MiB chat with room to spare.
+- **Single-pass signing for streamed replies.** Large streamed requests hash their request mark once at each end rather
+  than once for every streamed piece.
+- **Zero-dependency core unchanged.** `hermod-core` still has no runtime dependencies (`checkNoDependencies` passes).
+
 ## 0.4.1 (2026-12-26)
 
 **In short:** computers at home and computers away from home now work together in both directions without subnet

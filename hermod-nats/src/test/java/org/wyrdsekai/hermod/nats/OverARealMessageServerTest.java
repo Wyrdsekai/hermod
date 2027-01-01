@@ -82,6 +82,7 @@ class OverARealMessageServerTest {
 
     private static Task inPieces(String prompt) { return Task.of("inference.chat", "model", "m", Map.of("prompt", prompt, org.wyrdsekai.hermod.Protocol.PIECES, "yes"), 10); }
 
+
     @Test
     void the_pieces_of_an_answer_come_in_order_before_it_and_what_somebody_else_sends_as_one_is_not_read() throws Exception {
         try (var a = Nats.connect(URL); var b = Nats.connect(URL); var evil = Nats.connect(URL)) {
@@ -192,6 +193,73 @@ class OverARealMessageServerTest {
             assertThat(result.output()).isEqualTo("did hello");
             service.close();
             nats.close();
+        }
+    }
+
+    @Test
+    void a_request_too_large_for_the_connected_carrier_fails_before_it_is_sent() throws Exception {
+        try (var a = Nats.connect(URL)) {
+            long allowed = a.getMaxPayload();
+            var e = TaskEnvelope.seal(chat("x".repeat((int) Math.min(Carriers.LARGEST_MESSAGE + 1, allowed + 1))), house.list.houseId(), house.me.id(), house.me,
+                house.desk, house.box.id(), house.offer.id(), clock.instant());
+            var encoded = DoorWire.encodeEnvelope(e);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new NatsDoors(a, house.list, house.desk, clock, Duration.ofSeconds(1)).apply(house.box.id()).knock(e))
+                .isInstanceOfSatisfying(Mesh.PayloadTooLarge.class, tooLarge -> {
+                    assertThat(tooLarge.bytes).isEqualTo(encoded.length);
+                    assertThat(tooLarge.allowed).isEqualTo(allowed);
+                    assertThat(tooLarge.getMessage()).contains("upgrade every carrier");
+                });
+        }
+    }
+
+    @Test
+    void a_large_stream_hashes_its_request_once_for_all_its_pieces_and_the_answer() throws Exception {
+        var work = new TaskExecutor() {
+            @Override public boolean handles(String t) { return true; }
+            @Override public TaskResult execute(Job j) {
+                for (int i = 0; i < 20; i++) j.piece("piece " + i + " ");
+                return TaskResult.ok(j.request().envelopeId(), "whole", 7);
+            }
+        };
+        try (var a = Nats.connect(URL); var b = Nats.connect(URL)) {
+            var box = new HermodService(new SmallHouse.Loop(), house.list, house.box, house.list.houseId(), List.of(house.offer), work, new DoorLedger.InMemory(), clock);
+            clock.by = Duration.ofMinutes(1);
+            new NatsDoors(b, house.list, house.box, clock, Duration.ofSeconds(5)).serve(box.door());
+            b.flush(Duration.ofSeconds(1));
+            var request = TaskEnvelope.seal(inPieces("x".repeat(2_000_000)), house.list.houseId(), house.me.id(), house.me, house.desk, house.box.id(), house.offer.id(), clock.instant());
+            var read = new java.util.concurrent.CopyOnWriteArrayList<String>();
+            long before = org.wyrdsekai.hermod.Keys.largeHashes();
+            var k = new NatsDoors(a, house.list, house.desk, clock, Duration.ofSeconds(5)).apply(house.box.id()).knock(request, read::add);
+            long hashes = org.wyrdsekai.hermod.Keys.largeHashes() - before;
+            assertThat(k).isInstanceOf(Mesh.Answered.class);
+            assertThat(read).hasSize(20).first().isEqualTo("piece 0 ");
+            assertThat(((Mesh.Answered) k).reply().answers(request, house.list, clock.instant())).isTrue();
+            assertThat(hashes).as("cached mark avoids per-piece rehashing of 20 pieces").isLessThanOrEqualTo(4);
+            assertThat(DoorWire.encodeEnvelope(request).length).isGreaterThan(2_000_000);
+        }
+    }
+
+    @Test
+    void an_oversized_answer_is_a_prompt_signed_failure_not_a_timeout() throws Exception {
+        try (var a = Nats.connect(URL); var b = Nats.connect(URL)) {
+            int tooBig = (int) Math.min(Carriers.LARGEST_MESSAGE + 1, a.getMaxPayload() + 1);
+            var work = new TaskExecutor() {
+                @Override public boolean handles(String t) { return true; }
+                @Override public TaskResult execute(Job j) { return TaskResult.ok(j.request().envelopeId(), "x".repeat(tooBig), 7); }
+            };
+            var box = new HermodService(new SmallHouse.Loop(), house.list, house.box, house.list.houseId(), List.of(house.offer), work, new DoorLedger.InMemory(), clock);
+            clock.by = Duration.ofMinutes(1);
+            new NatsDoors(b, house.list, house.box, clock, Duration.ofSeconds(5)).serve(box.door());
+            b.flush(Duration.ofSeconds(1));
+            var request = TaskEnvelope.seal(chat("x"), house.list.houseId(), house.me.id(), house.me, house.desk, house.box.id(), house.offer.id(), clock.instant());
+            var k = new NatsDoors(a, house.list, house.desk, clock, Duration.ofSeconds(5)).apply(house.box.id()).knock(request);
+            assertThat(k).isInstanceOf(Mesh.Answered.class);
+            var reply = ((Mesh.Answered) k).reply();
+            assertThat(reply.answers(request, house.list, clock.instant())).isTrue();
+            assertThat(reply.admitted()).isTrue();
+            assertThat(reply.ok()).isFalse();
+            assertThat(reply.output()).isEmpty();
+            assertThat(reply.reason()).isEqualTo("the answer is too large for the carrier; ask for less");
         }
     }
 

@@ -26,7 +26,7 @@ final class Asking {
     private static final Duration WAIT = Duration.ofSeconds(60);
 
     /** Why there is no answer, as programs need to tell it apart. */
-    enum No { NONE, NOT_THERE, BUSY, LIMIT, FAILED }
+    enum No { NONE, NOT_THERE, BUSY, LIMIT, TOO_LARGE, FAILED }
 
     record Answer(String text, No no, String why) {}
 
@@ -97,24 +97,28 @@ final class Asking {
         TaskResult r;
         long until = System.nanoTime() + WAIT.toNanos();
         int takenBack = 0;
-        while (true) {
-            var all = offers(personId, model, type);
-            boolean machines = all.stream().anyMatch(l -> PhoneModels.phoneOf(l.offer()).isEmpty());
-            r = machines ? mesh.submit(Task.of(type, Offer.MODEL, model, said, tokens), on) : null;
-            if (r != null && r.ok()) return new Answer(r.output(), No.NONE, "");
-            if (read[0]) break;
-            if (type.equals(ModelWork.CHAT)) {
-                for (var phone : phones(all)) {
-                    var p = meshOfPhones.submit(Task.of(type, Offer.MODEL, model, params, tokens).reading(phone));
-                    if (p.ok()) return new Answer(p.output(), No.NONE, "");
-                    if (r == null || r.error().startsWith("no machine offers")) r = p; // why not, of the first that said
+        try {
+            while (true) {
+                var all = offers(personId, model, type);
+                boolean machines = all.stream().anyMatch(l -> PhoneModels.phoneOf(l.offer()).isEmpty());
+                r = machines ? mesh.submit(Task.of(type, Offer.MODEL, model, said, tokens), on) : null;
+                if (r != null && r.ok()) return new Answer(r.output(), No.NONE, "");
+                if (read[0]) break;
+                if (type.equals(ModelWork.CHAT)) {
+                    for (var phone : phones(all)) {
+                        var p = meshOfPhones.submit(Task.of(type, Offer.MODEL, model, params, tokens).reading(phone));
+                        if (p.ok()) return new Answer(p.output(), No.NONE, "");
+                        if (r == null || r.error().startsWith("no machine offers")) r = p; // why not, of the first that said
+                    }
                 }
+                if (r == null) r = TaskResult.notBegun("", "no machine offers a model that takes this");
+                if (r.error().equals(LocalDoor.WANTED_BACK) && ++takenBack < 5) continue;
+                boolean inAMoment = r.error().contains(": lent") || r.error().contains("has just started") || r.error().startsWith("no machine offers") && offers(personId, model, type).stream().anyMatch(l -> l.offer().state() == org.wyrdsekai.hermod.OfferState.LENT);
+                if (!inAMoment || System.nanoTime() > until) break;
+                try { Thread.sleep(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
-            if (r == null) r = TaskResult.notBegun("", "no machine offers a model that takes this");
-            if (r.error().equals(LocalDoor.WANTED_BACK) && ++takenBack < 5) continue;
-            boolean inAMoment = r.error().contains(": lent") || r.error().contains("has just started") || r.error().startsWith("no machine offers") && offers(personId, model, type).stream().anyMatch(l -> l.offer().state() == org.wyrdsekai.hermod.OfferState.LENT);
-            if (!inAMoment || System.nanoTime() > until) break;
-            try { Thread.sleep(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        } catch (Mesh.PayloadTooLarge tooLarge) {
+            return new Answer(null, No.TOO_LARGE, tooLarge.getMessage());
         }
         var why = r.error();
         if (why.startsWith("no machine offers")) return new Answer(null, No.BUSY, "the house is using " + (model.isEmpty() ? "every model" : "'" + model + "'") + " now");

@@ -37,6 +37,12 @@ final class LlamaSwap {
     /** The program that it starts for each model, by the name that the card shows. */
     static final String STARTS = "llama-server";
     private static final Duration SOON = Duration.ofSeconds(5);
+    /** The most text of one model answer kept here, in UTF-8 bytes, across all its parts. */
+    static final int LARGEST_ANSWER = 4 * 1024 * 1024;
+
+    private static final class TooLarge extends IOException {
+        TooLarge() { super("the model's answer is too large; ask for less"); }
+    }
 
     private final String url;
     private final HttpClient http;
@@ -102,15 +108,19 @@ final class LlamaSwap {
     Answer chat(ObjectNode body, Duration patience, Consumer<Runnable> stopBy) {
         try {
             var call = http.sendAsync(HttpRequest.newBuilder(URI.create(url + "/v1/chat/completions")).timeout(patience).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build(), HttpResponse.BodyHandlers.ofByteArray());
+                .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build(), HttpResponse.BodyHandlers.ofInputStream());
             stopBy.accept(() -> call.cancel(true)); // closes the connection, and then the model stops
             var r = call.get(patience.toMillis(), TimeUnit.MILLISECONDS);
-            var said = JSON.readTree(r.body());
-            if (r.statusCode() != 200) {
-                var why = said.path("error").path("message").asText("");
-                return new Answer(null, "the model server answered " + r.statusCode() + (why.isEmpty() ? "" : ": " + why.substring(0, Math.min(300, why.length()))), false);
+            try (var in = r.body()) {
+                var bytes = in.readNBytes(r.statusCode() == 200 ? LARGEST_ANSWER + 1 : 100_000);
+                if (r.statusCode() == 200 && (bytes.length > LARGEST_ANSWER || in.read() >= 0)) return new Answer(null, "the model's answer is too large; ask for less", true);
+                var said = JSON.readTree(bytes);
+                if (r.statusCode() != 200) {
+                    var why = said.path("error").path("message").asText("");
+                    return new Answer(null, "the model server answered " + r.statusCode() + (why.isEmpty() ? "" : ": " + why.substring(0, Math.min(300, why.length()))), false);
+                }
+                return new Answer(said, "", true);
             }
-            return new Answer(said, "", true);
         } catch (CancellationException e) {
             return new Answer(null, "cancelled", true);
         } catch (TimeoutException e) {
@@ -122,7 +132,7 @@ final class LlamaSwap {
             Thread.currentThread().interrupt();
             return new Answer(null, "interrupted", true);
         } catch (IOException e) {
-            return new Answer(null, "the model server said something that cannot be read", true);
+            return new Answer(null, e instanceof TooLarge ? e.getMessage() : "the model server said something that cannot be read", true);
         }
     }
 
@@ -153,7 +163,7 @@ final class LlamaSwap {
                 return new Answer(null, "the model server answered " + r.statusCode() + (why.isEmpty() ? "" : ": " + why.substring(0, Math.min(300, why.length()))), false);
             }
             var whole = new Whole();
-            var lines = new java.io.BufferedReader(new java.io.InputStreamReader(stream, StandardCharsets.UTF_8));
+            var lines = new BoundedLines(stream, LARGEST_ANSWER + 64 * 1024);
             for (var line = lines.readLine(); line != null; line = lines.readLine()) {
                 if (!line.startsWith("data:")) continue;
                 var said = line.substring(5).strip();
@@ -176,7 +186,7 @@ final class LlamaSwap {
             return new Answer(null, "interrupted", true);
         } catch (IOException e) {
             // Closed from here: stopped by whoever asked, or it took too long. Anything else is the model server's doing.
-            return new Answer(null, late.get() ? "the model took too long" : in != null ? "cancelled" : "the model server said something that cannot be read", true);
+            return new Answer(null, e instanceof TooLarge ? e.getMessage() : late.get() ? "the model took too long" : in != null ? "cancelled" : "the model server said something that cannot be read", true);
         } finally {
             if (watch != null) watch.cancel(false);
             if (in != null) try { in.close(); } catch (IOException e) { /* closed is closed */ }
@@ -186,19 +196,49 @@ final class LlamaSwap {
     private static final java.util.concurrent.ScheduledExecutorService CLOCK = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> { var t = new Thread(r, "hermod-model-clock"); t.setDaemon(true); return t; });
 
     /**
+     * Reads UTF-8 lines from an SSE stream with a hard byte bound per line so a single huge
+     * newline-free chunk cannot allocate without limit before {@link Whole} sees it.
+     */
+    private static final class BoundedLines {
+        private final java.io.BufferedInputStream in;
+        private final int limit;
+
+        BoundedLines(java.io.InputStream in, int limit) {
+            this.in = new java.io.BufferedInputStream(in, 8192);
+            this.limit = limit;
+        }
+
+        String readLine() throws IOException {
+            var out = new java.io.ByteArrayOutputStream();
+            int b = in.read();
+            if (b == -1) return null;
+            while (b != -1 && b != '\n') {
+                if (b != '\r') {
+                    if (out.size() >= limit) throw new TooLarge();
+                    out.write(b);
+                }
+                b = in.read();
+            }
+            return out.toString(StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
      * An answer that comes in pieces, put together: what a model server would have said had it been asked for the
      * whole. One answer is asked for, so one is put together.
      */
     static final class Whole {
+        static final int MOST_TOOL_CALLS = 128;
         private final ObjectNode said = JSON.createObjectNode();
         private final ObjectNode message = JSON.createObjectNode().put("role", "assistant");
         private final StringBuilder content = new StringBuilder();
         private final StringBuilder reasoning = new StringBuilder();
         private final java.util.TreeMap<Integer, ObjectNode> calls = new java.util.TreeMap<>();
         private String finish;
+        private int kept;
 
         /** Take one chunk. @return what it changes of the answer, to be handed on; or nothing */
-        JsonNode take(JsonNode chunk) {
+        JsonNode take(JsonNode chunk) throws IOException {
             if (!said.has("created") && chunk.has("created")) said.set("created", chunk.path("created"));
             if (chunk.path("usage").isObject()) said.set("usage", chunk.path("usage"));
             var choice = chunk.path("choices").path(0);
@@ -206,20 +246,59 @@ final class LlamaSwap {
             if (choice.path("finish_reason").isTextual()) finish = choice.path("finish_reason").asText();
             var delta = choice.path("delta");
             if (!delta.isObject()) return null;
-            if (delta.path("content").isTextual()) content.append(delta.path("content").asText());
-            if (delta.path("reasoning_content").isTextual()) reasoning.append(delta.path("reasoning_content").asText());
+            if (delta.path("content").isTextual()) {
+                var text = delta.path("content").asText();
+                room(text);
+                content.append(text);
+            }
+            if (delta.path("reasoning_content").isTextual()) {
+                var text = delta.path("reasoning_content").asText();
+                room(text);
+                reasoning.append(text);
+            }
             for (var c : delta.path("tool_calls")) {
-                var call = calls.computeIfAbsent(c.path("index").asInt(0), i -> { var o = JSON.createObjectNode(); o.put("type", "function").putObject("function").put("name", "").put("arguments", ""); return o; });
-                if (c.path("id").isTextual()) call.put("id", c.path("id").asText());
-                if (c.path("type").isTextual()) call.put("type", c.path("type").asText());
+                int idx = c.path("index").asInt(0);
+                var call = calls.get(idx);
+                if (call == null) {
+                    if (calls.size() >= MOST_TOOL_CALLS) throw new TooLarge();
+                    roomBytes(64);
+                    call = JSON.createObjectNode();
+                    call.put("type", "function").putObject("function").put("name", "").put("arguments", "");
+                    calls.put(idx, call);
+                }
+                if (c.path("id").isTextual()) {
+                    room(c.path("id").asText());
+                    call.put("id", c.path("id").asText());
+                }
+                if (c.path("type").isTextual()) {
+                    room(c.path("type").asText());
+                    call.put("type", c.path("type").asText());
+                }
                 var f = (ObjectNode) call.path("function");
-                if (c.path("function").path("name").isTextual()) f.put("name", f.path("name").asText() + c.path("function").path("name").asText());
-                if (c.path("function").path("arguments").isTextual()) f.put("arguments", f.path("arguments").asText() + c.path("function").path("arguments").asText());
+                if (c.path("function").path("name").isTextual()) {
+                    var text = c.path("function").path("name").asText();
+                    room(text);
+                    f.put("name", f.path("name").asText() + text);
+                }
+                if (c.path("function").path("arguments").isTextual()) {
+                    var text = c.path("function").path("arguments").asText();
+                    room(text);
+                    f.put("arguments", f.path("arguments").asText() + text);
+                }
             }
             // Only what shapes the answer is handed on: a chunk also tells of speeds and paths on this machine.
             var on = JSON.createObjectNode();
             for (var name : List.of("role", "content", "reasoning_content", "tool_calls")) if (delta.has(name) && !delta.path(name).isNull()) on.set(name, delta.path(name));
             return on.isEmpty() ? null : on;
+        }
+
+        private void room(String text) throws TooLarge {
+            roomBytes(text.getBytes(StandardCharsets.UTF_8).length);
+        }
+
+        private void roomBytes(int n) throws TooLarge {
+            kept = Math.addExact(kept, n);
+            if (kept > LARGEST_ANSWER) throw new TooLarge();
         }
 
         boolean finished() { return finish != null; }

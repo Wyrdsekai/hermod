@@ -38,7 +38,7 @@ class ACarrierIsToldWhoMayDoWhatTest {
         house.add(machine(house.desk, desk), house.key);
         var other = SigningKey.generate();
         house.add(machine(other, "\"}] } # not a key at all"), house.key);
-        assertThat(settings()).contains(desk, box, "listen: \"10.0.0.2:4222\"", "listen: \"10.0.0.2:6222\"").doesNotContain("not a key", other.id());
+        assertThat(settings()).contains(desk, box, "listen: \"10.0.0.2:4222\"", "listen: \"10.0.0.2:6222\"", "max_payload: " + Carriers.LARGEST_MESSAGE).doesNotContain("not a key", other.id());
         house.add(RecordBody.Revocation.ofRecord(RecordBody.MACHINE, house.desk.id()), house.key);
         assertThat(settings()).contains(box).doesNotContain(desk, house.desk.id());
     }

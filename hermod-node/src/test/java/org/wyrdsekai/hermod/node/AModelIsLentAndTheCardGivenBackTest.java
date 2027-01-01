@@ -324,6 +324,19 @@ class AModelIsLentAndTheCardGivenBackTest {
         assertThat(http("/v1/models", fresh, "").statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void a_large_coding_request_reaches_the_model_whole() throws Exception {
+        var key = program("library", "who", "library", "what", "models");
+        var prompt = "a large coding context: " + "quote \" slash \\ and Unicode \u00e9\n".repeat(25_000);
+        var body = LlamaSwap.JSON.createObjectNode().put("model", "small");
+        body.putArray("messages").addObject().put("role", "user").put("content", prompt);
+        var encoded = LlamaSwap.JSON.writeValueAsString(body);
+        assertThat(encoded.getBytes(java.nio.charset.StandardCharsets.UTF_8)).hasSizeGreaterThan(700_000);
+        var r = http("/v1/chat/completions", key, encoded);
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        assertThat(swap.asked.get(swap.asked.size() - 1).path("messages").path(0).path("content").asText()).isEqualTo(prompt);
+    }
+
     /** The model server would fetch it from inside the house, whatever it is. */
     @Test
     void a_picture_comes_with_the_request_and_never_as_an_address() throws Exception {

@@ -52,6 +52,8 @@
   {"type": "org.wyrdsekai.hermod.Mesh$Answered[]"},
   {"type": "org.wyrdsekai.hermod.Mesh$NoAnswer", "allDeclaredConstructors": true, "allDeclaredFields": true, "allDeclaredMethods": true},
   {"type": "org.wyrdsekai.hermod.Mesh$NoAnswer[]"},
+  {"type": "org.wyrdsekai.hermod.Mesh$PayloadTooLarge", "allDeclaredConstructors": true, "allDeclaredFields": true, "allDeclaredMethods": true},
+  {"type": "org.wyrdsekai.hermod.Mesh$PayloadTooLarge[]"},
   {"type": "org.wyrdsekai.hermod.Offer", "allDeclaredConstructors": true, "allDeclaredFields": true, "allDeclaredMethods": true},
   {"type": "org.wyrdsekai.hermod.Offer[]"},
   {"type": "org.wyrdsekai.hermod.OfferState", "allDeclaredConstructors": true, "allDeclaredFields": true, "allDeclaredMethods": true},

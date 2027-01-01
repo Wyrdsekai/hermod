@@ -86,9 +86,14 @@ Two requests are in the form that most model servers use (OpenAI-compatible):
 A chat request is answered by whichever machine of the house has the model free. Of the request, only what shapes the
 answer is passed on (`messages`, `tools`, `tool_choice`, `parallel_tool_calls`, `response_format`, `temperature`,
 `top_p`, `top_k`, `min_p`, `seed`, `stop`, the penalties, `chat_template_kwargs`, `reasoning_effort`), and nothing
-else. A picture must come inside the request as data, never as an address to fetch. `max_tokens` is the most that the
-model may write. Until the answer says how many tokens it really took, `max_tokens` is what counts against a limit;
-without it, 4096.
+else. A picture or other media must come inside the request as data, never as an address to fetch, whether the media
+field holds the address itself or an object with a `url`. `max_tokens` is the most that the model may write. Until the
+answer says how many tokens it really took, `max_tokens` is what counts against a limit; without it, 4096.
+
+A chat request may be 4 MiB (4,194,304 bytes) as sent to this address. A question to the house itself, under
+`/v1/house/`, keeps the smaller limit of 700,000 bytes. At most two large chat requests (over 700,000 bytes) run on one
+machine at once, and one program has at most one of them; ordinary smaller chats do not use those two places. A large
+chat that cannot have a place is refused with 429 rather than put in a queue.
 
 With `stream`, the answer comes piece by piece as the model writes it, in the chunks that this form has. Each chunk is
 passed on as the machine with the model signed it and sent it. The last one has `finish_reason`; after it comes
@@ -107,8 +112,8 @@ When there is no answer, the HTTP status says why, and the body says it in words
 | 400 | the request is not a valid request |
 | 401 | no key, or not the key of a program of this machine |
 | 404 | there is no model of that name in the house now that this program may use |
-| 413 | the request is larger than 700 KB; nothing larger travels between machines |
-| 429 | a limit in one of its grants is reached: so many tokens a day, or so many requests at once |
+| 413 | a chat request is larger than 4 MiB, a house question is larger than 700,000 bytes, or the signed request does not fit the connected message server; for the last, upgrade every carrier |
+| 429 | a limit in one of its grants is reached, or the large-chat places above are full |
 | 502 | a model was asked, and the request failed on the way |
 | 503 | every machine that has the model is lending it to somebody else or using it itself just now; it was tried for a minute |
 

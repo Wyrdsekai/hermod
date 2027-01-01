@@ -89,15 +89,21 @@ public final class NatsDoors implements Function<String, Mesh.Door> {
         nats.createDispatcher(msg -> work.execute(() -> {
             // What is written of the answer goes where the answer will go, before it: to an asker who asked for pieces, and to no other.
             var to = msg.getReplyTo();
+            long allowed = nats.getMaxPayload();
             var sent = new java.util.concurrent.atomic.AtomicInteger();
             var answer = DoorWire.answer(msg.getData(), ownDoor, to == null ? null : piece -> {
-                if (sent.incrementAndGet() > MOST_PIECES) return; // or the message server would let the answer itself through no more
+                if (sent.incrementAndGet() > MOST_PIECES || allowed > 0 && piece.length > allowed) return; // the whole answer is what counts
                 try { nats.publish(to, piece); } catch (IllegalStateException | IllegalArgumentException e) { /* the answer will say what there is to say */ }
+            }, allowed, r -> {
+                try { return DoorWire.encodeReply(r).length; } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
             });
             try {
-                if (msg.getReplyTo() != null) nats.publish(msg.getReplyTo(), answer);
+                if (msg.getReplyTo() != null) {
+                    if (allowed > 0 && answer.length > allowed) throw new IllegalArgumentException("the answer is larger than a message may be");
+                    nats.publish(msg.getReplyTo(), answer);
+                }
             } catch (IllegalStateException | IllegalArgumentException e) {
-                log.debug("hermod: an answer could not be sent: {}", e.getMessage()); // the connection is gone, or it is larger than a message may be
+                log.debug("hermod: an answer could not be sent: {}", e.getMessage()); // the connection is gone, or a route allows less
             }
         })).subscribe(DoorWire.doorSubject(list.houseId(), machineKey.id()));
         // Its own dispatcher, and so its own thread: a request that runs must not keep its own cancel waiting.
@@ -129,7 +135,11 @@ public final class NatsDoors implements Function<String, Mesh.Door> {
         var inbox = nats.createInbox();
         var answers = nats.subscribe(inbox);
         try {
-            nats.publish(DoorWire.doorSubject(list.houseId(), machineId), inbox, DoorWire.encodeEnvelope(e));
+            var encoded = DoorWire.encodeEnvelope(e);
+            long allowed = nats.getMaxPayload();
+            if (allowed > 0 && encoded.length > allowed) throw new Mesh.PayloadTooLarge(encoded.length, allowed);
+            nats.publish(DoorWire.doorSubject(list.houseId(), machineId), inbox, encoded);
+            var requestMark = e.mark();
             long until = System.nanoTime() + patience.toNanos();
             boolean others = false;
             long next = 0; // the number that the next piece has
@@ -143,7 +153,7 @@ public final class NatsDoors implements Function<String, Mesh.Door> {
                 // Somebody else may answer first. That must neither be believed nor keep the real answer out.
                 try {
                     var reply = DoorWire.decodeReply(msg.getData());
-                    if (reply.answers(e, list, clock.instant())) return new Mesh.Answered(reply);
+                    if (reply.answers(e, requestMark, list, clock.instant())) return new Mesh.Answered(reply);
                 } catch (IOException | IllegalArgumentException notAReply) {
                     // like any other answer that is not its own
                 }
@@ -154,12 +164,12 @@ public final class NatsDoors implements Function<String, Mesh.Door> {
                 if (pieces != null) {
                     try {
                         var piece = DoorWire.decodePiece(msg.getData());
-                        if (piece.continues(e, next, list, clock.instant())) {
+                        if (piece.continues(e, requestMark, next, list, clock.instant())) {
                             next++;
                             pieces.accept(piece.text());
                             continue;
                         }
-                        if (piece.continues(e, piece.number(), list, clock.instant())) continue;
+                        if (piece.continues(e, requestMark, piece.number(), list, clock.instant())) continue;
                     } catch (IOException | IllegalArgumentException notAPiece) {
                         // like any other answer that is not its own
                     }

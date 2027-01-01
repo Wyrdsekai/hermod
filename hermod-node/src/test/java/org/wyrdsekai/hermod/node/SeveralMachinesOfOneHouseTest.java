@@ -266,6 +266,18 @@ class SeveralMachinesOfOneHouseTest {
     }
 
     @Test
+    void a_large_chat_crosses_the_real_carriers_whole() throws Exception {
+        try (var tv = lends("tv")) {
+            untilFree(1);
+            var prompt = "quote \" slash \\ and Unicode é\n".repeat(30_000);
+            assertThat(prompt.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isGreaterThan(700_000);
+            assertThat(asks("sam", prompt).get(30, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo("you said: " + prompt);
+            assertThat(tv.asked).hasSize(1);
+            assertThat(tv.asked.get(0).path("messages").path(0).path("content").asText()).isEqualTo(prompt);
+        }
+    }
+
+    @Test
     void one_limit_holds_over_both_machines() throws Exception {
         try (var tv = lends("tv"); var west = lends("west")) {
             untilFree(2);

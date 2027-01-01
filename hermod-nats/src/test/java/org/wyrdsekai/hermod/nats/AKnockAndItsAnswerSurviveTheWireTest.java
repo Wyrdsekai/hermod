@@ -61,6 +61,46 @@ class AKnockAndItsAnswerSurviveTheWireTest {
     }
 
     @Test
+    void anOversizedAnswerBecomesASmallSignedFailureAndItsUseIsStillSettled() throws Exception {
+        var ledger = new org.wyrdsekai.hermod.DoorLedger.InMemory();
+        var later = new SmallHouse.Shifted();
+        var gate = new org.wyrdsekai.hermod.LocalAdmissionGate(house.list, house.box.id(), house.list.houseId(), id -> java.util.Optional.of(house.offer),
+            t -> true, 100, ledger, later);
+        later.by = java.time.Duration.ofMinutes(1);
+        var work = new org.wyrdsekai.hermod.TaskExecutor() {
+            @Override public boolean handles(String t) { return true; }
+            @Override public org.wyrdsekai.hermod.TaskExecutor.TaskResult execute(org.wyrdsekai.hermod.Job j) {
+                for (var word : java.util.List.of("one ", "two ")) j.piece(word);
+                return org.wyrdsekai.hermod.TaskExecutor.TaskResult.ok(j.request().envelopeId(), "x".repeat(2_000), 17);
+            }
+        };
+        var door = new LocalDoor(house.list.houseId(), house.box, gate, id -> java.util.Optional.of(house.offer), work);
+        var e = TaskEnvelope.seal(Task.of("inference.chat", "model", "m", Map.of("prompt", "p", org.wyrdsekai.hermod.Protocol.PIECES, "yes"), 20),
+            house.list.houseId(), house.me.id(), house.me, house.desk, house.box.id(), house.offer.id(), later.instant());
+        var pieces = new java.util.ArrayList<org.wyrdsekai.hermod.Piece>();
+        var encoded = DoorWire.answer(DoorWire.encodeEnvelope(e), door, p -> {
+            try { pieces.add(DoorWire.decodePiece(p)); } catch (java.io.IOException impossible) { throw new AssertionError(impossible); }
+        }, 1_000, r -> {
+            try { return DoorWire.encodeReply(r).length; } catch (java.io.IOException impossible) { throw new AssertionError(impossible); }
+        });
+        var reply = DoorWire.decodeReply(encoded);
+        assertTrue(reply.admitted(), reply.reason());
+        assertFalse(reply.ok());
+        assertEquals("", reply.output());
+        assertEquals("the answer is too large for the carrier; ask for less", reply.reason());
+        assertTrue(reply.answers(e, house.list, later.instant()));
+        assertTrue(encoded.length < 1_000);
+        assertEquals(2, pieces.size());
+        assertTrue(pieces.get(0).continues(e, 0, house.list, later.instant()));
+        assertTrue(pieces.get(1).continues(e, 1, house.list, later.instant()));
+        assertEquals(2, ledger.lines().size(), ledger.lines().toString());
+        assertTrue(ledger.lines().get(0).admitted());
+        assertEquals(20, ledger.lines().get(0).tokens());
+        assertEquals(-3, ledger.lines().get(1).tokens());
+        assertEquals(org.wyrdsekai.hermod.AdmissionGate.Why.SETTLED, ledger.lines().get(1).why());
+    }
+
+    @Test
     void aMalformedKnockDeclinesInsteadOfExploding() throws Exception {
         for (var bad : new String[]{"not json, but private", "", "null", "[]", "{}", "{\"version\":3}", "{\"params\":{\"a\":null}}"}) {
             var reply = DoorWire.decodeReply(DoorWire.answer(bad.getBytes(), door(x -> AdmissionGate.Decision.admit())));

@@ -100,8 +100,9 @@ message program that one of them runs.
 - **Not a waiting line for jobs.** Nothing is queued. If a machine is busy or gone, you are told so, and the next
   machine is asked.
 - **Not a central planner.** No machine chooses for the others.
-- **Not a way to move large files.** Requests carry small things. Backups and folders travel by other programs that
-  Hermod starts for you (restic and Syncthing).
+- **Not a way to move large files.** Requests carry small things: a chat request to a program's local address may be
+  4 MiB, including a long context or several pictures. Backups and folders travel by other programs that Hermod starts
+  for you (restic and Syncthing).
 - **Not remote control of a computer.** A screen that is lent shows what the borrower sends to it, such as a film.
   The borrower does not see that computer's desktop and cannot steer it. Keyboards and mice are never lent.
 - **Not a way to watch people.** A camera is given only by the person it belongs to, to one person, for a set time.
@@ -127,8 +128,8 @@ Hermod is written in Java, with a library for phones in Kotlin.
 
 ```kotlin
 dependencies {
-    implementation("org.wyrdsekai:hermod-core:0.4.1")   // the rules only
-    implementation("org.wyrdsekai:hermod-nats:0.4.1")   // and the messages over NATS
+    implementation("org.wyrdsekai:hermod-core:0.4.2")   // the rules only
+    implementation("org.wyrdsekai:hermod-nats:0.4.2")   // and the messages over NATS
 }
 ```
 

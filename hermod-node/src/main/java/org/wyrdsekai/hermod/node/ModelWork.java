@@ -74,8 +74,9 @@ final class ModelWork implements TaskExecutor {
         for (var m : asked.path("messages")) for (var part : m.path("content")) {
             // The model server would fetch any other address itself, from inside this house.
             for (var field : List.of("image_url", "video_url", "audio_url", "input_audio", "file")) {
-                var link = part.path(field).path("url").asText("");
-                if (part.has(field) && !link.isEmpty() && !link.startsWith("data:")) throw new IllegalArgumentException("pictures come with the request, as data, and not as an address");
+                var media = part.path(field);
+                var link = media.isTextual() ? media.asText() : media.path("url").asText("");
+                if (part.has(field) && !link.isEmpty() && !link.startsWith("data:")) throw new IllegalArgumentException("pictures and other media come with the request, as data, and not as an address");
             }
         }
         var body = LlamaSwap.JSON.createObjectNode();

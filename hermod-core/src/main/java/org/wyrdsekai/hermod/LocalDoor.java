@@ -67,6 +67,19 @@ public final class LocalDoor implements Mesh.Door {
     public Reply answer(TaskEnvelope e) { return answer(e, null); }
 
     /**
+     * An answer no larger than the transport allowance, with the executor's actual use still settled at this door.
+     * The allowance is only a backstop; the model itself has a tighter bound.
+     *
+     * @param e              the request
+     * @param largestEncoded maximum encoded answer size in bytes, or {@code <= 0} for unbounded
+     * @param encodedSize    measures the encoded wire size of a reply
+     * @return the signed answer
+     */
+    public Reply answer(TaskEnvelope e, long largestEncoded, java.util.function.ToLongFunction<Reply> encodedSize) {
+        return answer(e, null, largestEncoded, encodedSize);
+    }
+
+    /**
      * Answer a request, and send what is written of the answer as it comes, if the request asks for that and the work
      * says it. Each piece is signed by this machine and numbered. The answer comes after the last of them.
      *
@@ -74,12 +87,24 @@ public final class LocalDoor implements Mesh.Door {
      * @param send carries a piece to the asker; nothing when there is no way to
      * @return the signed answer
      */
-    public Reply answer(TaskEnvelope e, java.util.function.Consumer<Piece> send) {
+    public Reply answer(TaskEnvelope e, java.util.function.Consumer<Piece> send) { return answer(e, send, 0, null); }
+
+    /**
+     * The same, with streaming pieces and a bound on the encoded whole answer.
+     *
+     * @param e              the request
+     * @param send           carries a piece to the asker; nothing when there is no way to
+     * @param largestEncoded maximum encoded answer size in bytes, or {@code <= 0} for unbounded
+     * @param encodedSize    measures the encoded wire size of a reply
+     * @return the signed answer
+     */
+    public Reply answer(TaskEnvelope e, java.util.function.Consumer<Piece> send, long largestEncoded, java.util.function.ToLongFunction<Reply> encodedSize) {
         var decision = gate.consider(e);
         // Whoever sends a copy of a request must not get an answer that its real sender would believe.
         if (decision.why() == AdmissionGate.Why.SEEN_BEFORE) return Reply.toNobody(houseId, machineKey, decision.reason());
         if (decision.verdict() != AdmissionGate.Verdict.ADMIT) return Reply.refused(e, machineKey, decision.reason());
         var name = nameOf(e.machineId(), e.envelopeId());
+        var requestMark = e.mark();
         long tokens = 0;
         try {
             var offer = ownOffers.apply(e.offerId());
@@ -89,7 +114,7 @@ public final class LocalDoor implements Mesh.Door {
             var numbers = new java.util.concurrent.atomic.AtomicLong();
             // One after the other, and numbered in that order: whatever writes the answer may do so from more than one thread.
             java.util.function.Consumer<String> pieces = send == null || !e.params().containsKey(Protocol.PIECES) ? null
-                : text -> { synchronized (numbers) { send.accept(Piece.of(e, machineKey, numbers.getAndIncrement(), text)); } };
+                : text -> { synchronized (numbers) { send.accept(Piece.of(e, requestMark, machineKey, numbers.getAndIncrement(), text)); } };
             var job = new Job(e, offer.get(), pieces);
             boolean cancelled;
             synchronized (running) {
@@ -100,7 +125,11 @@ public final class LocalDoor implements Mesh.Door {
             tokens = -1;
             var result = executor.execute(job);
             tokens = result.tokens();
-            return Reply.done(e, machineKey, result.ok() || job.why().isEmpty() ? result : TaskExecutor.TaskResult.fail(e.envelopeId(), job.why()));
+            var reply = Reply.done(e, requestMark, machineKey, result.ok() || job.why().isEmpty() ? result : TaskExecutor.TaskResult.fail(e.envelopeId(), job.why()));
+            if (largestEncoded > 0 && encodedSize.applyAsLong(reply) > largestEncoded) {
+                return Reply.done(e, requestMark, machineKey, new TaskExecutor.TaskResult(e.envelopeId(), false, "", "the answer is too large for the carrier; ask for less", tokens));
+            }
+            return reply;
         } catch (RuntimeException ex) {
             // The type only: a message may carry what was asked.
             return Reply.done(e, machineKey, TaskExecutor.TaskResult.fail(e.envelopeId(), "the work failed: " + ex.getClass().getSimpleName()));

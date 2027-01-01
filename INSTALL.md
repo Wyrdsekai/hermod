@@ -511,12 +511,12 @@ program needs no Java development kit and no repository. Take the file and its c
 version on GitHub, and then, in the folder where they are:
 
 ```bash
-sha256sum --check hermod-0.4.1-linux-amd64.tar.gz.sha256
-tar -xzf hermod-0.4.1-linux-amd64.tar.gz
-hermod-0.4.1-linux-amd64/bin/hermod install --here --native
+sha256sum --check hermod-0.4.2-linux-amd64.tar.gz.sha256
+tar -xzf hermod-0.4.2-linux-amd64.tar.gz
+hermod-0.4.2-linux-amd64/bin/hermod install --here --native
 ```
 
-(With another version, its number stands in the place of `0.4.1`.) One computer of the house has to run the message
+(With another version, its number stands in the place of `0.4.2`.) One computer of the house has to run the message
 program, which is not in that file: `./scripts/fetch-nats-server.sh amd64`, in the repository, fetches it, and needs no
 Java.
 
@@ -539,6 +539,11 @@ If one of them has [the native program](#hermod-without-a-java), get the new one
 Each machine keeps its place in the house, its settings and what it lends. The Java that Hermod brought before is
 replaced by the one you fetched. This is also the only way in which that Java gets its security fixes, so do it when a
 newer Hermod is out.
+
+**For large chat requests, update the computers that carry messages first.** Their message servers now allow one
+message of 8 MiB; the local program address takes chats of 4 MiB. An older carrier still has the smaller limit, and a
+new program says so at once instead of waiting for an answer that cannot arrive. After every carrier is updated,
+update the other computers. Small requests work throughout a mixed update.
 
 **The older Hermod is kept until the newer one answers.** The newer one is first tried on the machine's settings, keys
 and list, while the older one still runs. Then the older one is stopped and the newer one started. If that does not

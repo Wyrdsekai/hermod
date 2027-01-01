@@ -51,6 +51,27 @@ public final class Mesh {
      */
     public record NoAnswer(String why) implements Knock {}
 
+    /** The exact encoded request cannot travel now. This is not a refusal: trying another machine cannot make it smaller. */
+    public static final class PayloadTooLarge extends RuntimeException {
+        private static final long serialVersionUID = 1;
+        /** Measured encoded request size in bytes. */
+        public final long bytes;
+        /** Maximum payload size allowed by the connected carrier in bytes. */
+        public final long allowed;
+
+        /**
+         * Creates an exception recording the measured and permitted transport sizes.
+         *
+         * @param bytes   measured encoded request size in bytes
+         * @param allowed maximum payload size allowed by the connected carrier in bytes
+         */
+        public PayloadTooLarge(long bytes, long allowed) {
+            super("the request needs " + bytes + " bytes on the way, but this carrier allows " + allowed + "; upgrade every carrier of the house");
+            this.bytes = bytes;
+            this.allowed = allowed;
+        }
+    }
+
     /** Turns a task into a request for one offer, signed by the person who asks and by this machine. */
     public interface Sealer {
         /**

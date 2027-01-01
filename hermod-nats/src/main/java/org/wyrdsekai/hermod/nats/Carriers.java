@@ -42,6 +42,8 @@ public final class Carriers {
 
     /** The longest that somebody waits for the answer to a request, the work included. */
     public static final Duration LONGEST_WORK = Duration.ofMinutes(15);
+    /** One whole signed request or answer, including its JSON form. NATS advises no more than this. */
+    public static final int LARGEST_MESSAGE = 8 * 1024 * 1024;
 
     private Carriers() {}
 
@@ -117,6 +119,7 @@ public final class Carriers {
             # Written by hermod from the house list. What is changed here is lost.
             server_name: %s
             listen: %s
+            max_payload: %d
             tls { %s }
             cluster {
               name: %s
@@ -130,7 +133,7 @@ public final class Carriers {
             %s
               ]
             }
-            """.formatted(quoted(machineId), quoted(here), tls, quoted("hermod-" + list.houseId()), quoted(between(here)), tls, quoted(peersFile), routes, users);
+            """.formatted(quoted(machineId), quoted(here), LARGEST_MESSAGE, tls, quoted("hermod-" + list.houseId()), quoted(between(here)), tls, quoted(peersFile), routes, users);
     }
 
     /** One bad record must not keep everybody else out, so this says no where the library throws. */

@@ -184,6 +184,7 @@ class TheCarriersLetInOnlyTheHouseTest {
     void nobody_connects_without_a_key_that_the_house_list_names() throws Exception {
         var mine = at(laptop, east);
         assertThat(connected(mine)).isTrue();
+        assertThat(mine.getMaxPayload()).isEqualTo(Carriers.LARGEST_MESSAGE);
         var url = "tls://" + east.body.carrierAt().get(0);
         assertThatThrownBy(() -> Nats.connect(laptop.options().authHandler(null).maxReconnects(0).build())).isInstanceOf(Exception.class);
         var stranger = new Box("stranger");

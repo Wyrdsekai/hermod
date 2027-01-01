@@ -2741,6 +2741,7 @@ final class Operations implements Address.Answers {
             case NOT_THERE -> throw new Address.Refused(404, a.why());
             case BUSY -> throw new Address.Refused(503, a.why());
             case LIMIT -> throw new Address.Refused(429, a.why());
+            case TOO_LARGE -> throw new Address.Refused(413, a.why());
             default -> throw new Address.Refused(502, a.why());
         }
     }

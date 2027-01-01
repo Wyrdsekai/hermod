@@ -64,6 +64,19 @@ public record Reply(int version, String houseId, String answersTo, String machin
         return sign(request.houseId(), request.mark(), machine, true, result.ok(), result.output(), result.error());
     }
 
+    /**
+     * The same, with the mark already worked out for this request's pieces or for an answer-size check.
+     *
+     * @param request     the request
+     * @param requestMark the precomputed request fingerprint ({@link TaskEnvelope#mark()})
+     * @param machine     the key of the machine that answered
+     * @param result      the executor's result
+     * @return the signed answer
+     */
+    public static Reply done(TaskEnvelope request, String requestMark, SigningKey machine, TaskExecutor.TaskResult result) {
+        return sign(request.houseId(), requestMark, machine, true, result.ok(), result.output(), result.error());
+    }
+
     private static Reply sign(String houseId, String answersTo, SigningKey machine, boolean admitted, boolean ok, String output, String reason) {
         var draft = new Reply(Protocol.VERSION, houseId, answersTo, machine.id(), admitted, ok, output, reason, new byte[0]);
         return new Reply(draft.version, houseId, answersTo, draft.machineId, admitted, ok, output, reason, machine.sign(draft.signedBytes()));
@@ -87,8 +100,19 @@ public record Reply(int version, String houseId, String answersTo, String machin
      * @param now     the current time
      * @return true only then
      */
-    public boolean answers(TaskEnvelope request, HouseList list, java.time.Instant now) {
-        if (version != Protocol.VERSION || !houseId.equals(request.houseId()) || !answersTo.equals(request.mark())
+    public boolean answers(TaskEnvelope request, HouseList list, java.time.Instant now) { return answers(request, request.mark(), list, now); }
+
+    /**
+     * The same, with the request's mark already worked out while its pieces were checked.
+     *
+     * @param request     the request
+     * @param requestMark the precomputed request fingerprint ({@link TaskEnvelope#mark()})
+     * @param list        the house's list
+     * @param now         the current time
+     * @return true only then
+     */
+    public boolean answers(TaskEnvelope request, String requestMark, HouseList list, java.time.Instant now) {
+        if (version != Protocol.VERSION || !houseId.equals(request.houseId()) || !answersTo.equals(requestMark)
                 || !machineId.equals(request.targetId())) return false;
         var machine = list.machine(machineId, now);
         return machine.good() && Keys.verify(machine.body().key(), signedBytes(), signature);
