@@ -757,6 +757,21 @@ It is off until you switch it on, for each machine. Only whoever was given `tank
 for "everything" does not include it. A program is refused if a restart would interrupt somebody: when the card is in
 use, a room runs, or somebody said "mine". A person is not refused.
 
+### Upgrading Hermod itself
+
+```bash
+hermod upgrade --check              # check the signed release manifest and planned rollout order
+hermod upgrade                      # verify downloads, then upgrade carriers first and the rest after
+hermod upgrade --java               # install the Java distribution instead of the native program
+hermod upgrade --force              # include busy machines (or permit a downgrade)
+hermod upgrade --manifest <path|url>  # verify a specific signed release manifest file or HTTPS URL
+```
+
+Routine updates appear as a single quiet line at the bottom of `hermod status`; security advisories appear prominently
+on stderr for interactive admin commands. The `hermod` daemon never connects to the internet. To opt out of notice
+checks on a machine, run `hermod config set notices off` (or `on` to re-enable), or export `HERMOD_OFFLINE=1` to
+disable both notice checks and `hermod upgrade` downloads altogether.
+
 ## When something is lost
 
 | What happened | What to do |

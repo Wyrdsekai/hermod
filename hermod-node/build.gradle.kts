@@ -302,6 +302,8 @@ distributions { main { contents { from(hermodScript) { into("bin") }; from(madeF
 // The scripts that are put on a machine are tried by the tests as they stand here, read from their folder: a change to
 // one of them must run the tests again, which the build would not know otherwise.
 tasks.test {
+    // Keep unit tests offline even after a real release public key is embedded; dedicated tests inject their own env.
+    environment("HERMOD_OFFLINE", "1")
     inputs.dir("src/main/dist")
     // The program is tried too as it is built, with its start scripts.
     dependsOn(tasks.installDist)

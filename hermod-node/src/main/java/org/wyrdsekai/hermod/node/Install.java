@@ -48,6 +48,10 @@ final class Install {
     private final Map<String, Shell> others;
     private final Path cache;
     private final Kind usual;
+    /** Set only by the operator-driven upgrade path, after its manifest and archive have been verified. */
+    private Path verifiedNative;
+    private Path verifiedRuntime;
+    private boolean verifiedUpgrade;
 
     /**
      * @param there the machine it is about
@@ -285,6 +289,29 @@ final class Install {
     // ── installing ──
 
     /**
+     * Put an already verified release on this machine through the ordinary atomic install and rollback path.
+     * Unlike {@link #install(Path, Map, String, boolean)}, this never chooses a kind from what happens to be cached:
+     * the caller supplies exactly the native archive and optional runtime whose hashes it checked.
+     *
+     * @param dist    an unpacked Java distribution, or the native distribution's wrapper directory
+     * @param nativeProgram the verified native tar.gz, or null for a Java install
+     * @param runtime the verified runtime archive, or null to keep the runtime already there
+     * @param host    the name SSH knows this machine by; empty for this one
+     */
+    void upgrade(Path dist, Path nativeProgram, Path runtime, String host) throws IOException {
+        if (nativeProgram != null && !Files.isRegularFile(nativeProgram)) throw new IOException("the verified native program is missing");
+        if (runtime != null && !Files.isRegularFile(runtime)) throw new IOException("the verified Java runtime is missing");
+        this.verifiedNative = nativeProgram;
+        this.verifiedRuntime = runtime;
+        this.verifiedUpgrade = true;
+        try {
+            var options = nativeProgram != null ? Map.<String, String>of() : Map.of("runtime", runtime == null ? "keep" : "verified");
+            install(dist, options, host, true);
+        }
+        finally { this.verifiedNative = null; this.verifiedRuntime = null; this.verifiedUpgrade = false; }
+    }
+
+    /**
      * Install.
      *
      * @param dist    the directory of this program
@@ -294,14 +321,15 @@ final class Install {
      */
     void install(Path dist, Map<String, String> options, String host, boolean alone) throws IOException {
         var f = look();
-        boolean asNative = NativeProgram.wanted(f, options, usual, () -> NativeProgram.notReady(dist, cache) == null) == Kind.NATIVE;
-        var runtime = asNative ? null : runtime(f, options);
+        boolean upgrading = verifiedUpgrade;
+        boolean asNative = upgrading ? verifiedNative != null : NativeProgram.wanted(f, options, usual, () -> NativeProgram.notReady(dist, cache) == null) == Kind.NATIVE;
+        var runtime = upgrading ? verifiedRuntime : asNative ? null : runtime(f, options);
         show(f, asNative || runtime != null);
         boolean none = NONE.equals(options.get("runtime"));
         if (asNative) NativeProgram.needed(f, options.containsKey("native"));
         else NativeProgram.hasJars(dist, f);
         needed(f, asNative || runtime != null, none);
-        var program = asNative ? NativeProgram.file(dist, cache) : null;
+        var program = upgrading ? verifiedNative : asNative ? NativeProgram.file(dist, cache) : null;
         boolean newer = one(f, "hermod").equals("yes");
         mac = one(f, "system").equals("Darwin");
         var name = options.getOrDefault("name", mac && !host.isEmpty() ? host : one(f, "name")); // a Mac is called 'Sams-Mac-mini'

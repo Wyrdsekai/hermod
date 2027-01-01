@@ -18,6 +18,10 @@ public final class Hermod {
 
     static final String HELP = """
         hermod status                                what is free in the house
+        hermod upgrade --check                       check a signed release manifest
+        hermod upgrade [--native|--java] [--force] [--manifest <path|url>] [machine...]
+                                                     upgrade carriers first, then the others
+        hermod config set notices on|off             signed notices in this admin command line
         hermod look [machine]                        how a machine is: load, memory, disk, cards
         hermod mine [machine] [--card 1] [--for 2h]  keep its cards for yourself; twelve hours unless you say
         hermod release [machine] [--card 1]          and give them back
@@ -281,12 +285,27 @@ public final class Hermod {
         }
     }
 
+    /** Interactive admin CLI commands that may show cached signed notices; never serve, mcp, install probes, or config. */
+    static final java.util.Set<String> NOTICE_COMMANDS = java.util.Set.of(
+        "status", "upgrade", "look", "models", "people", "devices", "asks", "proposals", "told",
+        "updates", "rooms", "kept", "folders", "used", "can", "who", "phones"
+    );
+
     static int run(List<String> typed) throws Exception {
         var words = new ArrayList<String>();
         var options = new TreeMap<String, String>();
         read(typed, words, options);
         if (options.containsKey("end-after")) endWithin(options.remove("end-after"));
         var command = words.isEmpty() ? "help" : words.get(0);
+        var notice = Notices.View.NONE;
+        if (NOTICE_COMMANDS.contains(command)) {
+            // This is the only notice caller. It runs only in interactive admin commands, never in serve, mcp, or install helpers.
+            var noticesEnabled = true;
+            try { noticesEnabled = ask("notices-setting", Map.of()).path("enabled").asBoolean(true); }
+            catch (IOException | IllegalArgumentException noService) { /* commands before a service exists still work */ }
+            notice = new Notices(Home.userCache(), Kind.VERSION).look(noticesEnabled);
+            if (!notice.banner().isEmpty()) System.err.print(notice.banner());
+        }
         switch (command) {
             case "serve" -> { timesInTheLog(); serve(); }
             case "ready" -> { var not = new ArrayList<String>(); ask("ready", Map.of()).path("not").forEach(n -> not.add(n.asText())); if (!not.isEmpty()) System.out.println(String.join(", ", not)); } // for them too: what does not work yet
@@ -301,6 +320,15 @@ public final class Hermod {
                     for (var x : said.path("asks")) System.out.println(x.path("program").asText() + " asks to use your " + x.path("sort").asText() + " " + x.path("name").asText() + " of " + x.path("machine").asText() + ": hermod asks");
                     if (!said.path("again").isEmpty()) System.out.println("What you gave of your cameras or microphones before you were out of the house counts again: hermod asks");
                 } catch (IllegalArgumentException | IOException nobody) { /* the house does not know them here */ }
+                if (!notice.footer().isEmpty()) System.out.print(notice.footer());
+            }
+            case "upgrade" -> {
+                var names = words.size() == 1 ? List.<String>of() : List.copyOf(words.subList(1, words.size()));
+                new Upgrades(Hermod::ask, Hermod::typed, System.out::println, Hermod::sudoFirst, Home.userCache(), Kind.VERSION).run(names, options);
+            }
+            case "config" -> {
+                if (words.size() != 4 || !words.get(1).equals("set")) throw new Usage("hermod config set notices on|off");
+                System.out.println(ask("config", Map.of("setting", words.get(2), "value", words.get(3))).path("text").asText());
             }
             case "asks" -> {
                 if (words.size() != 1) throw new Usage("hermod asks");
@@ -698,6 +726,7 @@ public final class Hermod {
         boolean shares = !typed.isEmpty() && List.of("lend", "share-device").contains(typed.get(0));
         boolean allow = !typed.isEmpty() && typed.get(0).equals("allow");
         boolean install = !typed.isEmpty() && typed.get(0).equals("install");
+        boolean upgrade = !typed.isEmpty() && typed.get(0).equals("upgrade");
         for (int i = 0; i < typed.size(); i++) {
             var t = typed.get(i);
             if (!t.startsWith("--")) { words.add(t); continue; }
@@ -709,6 +738,7 @@ public final class Hermod {
                 || shares && name.equals("no-asking")
                 || allow && name.equals("once")
                 || install && List.of("native", "java").contains(name)
+                || upgrade && List.of("check", "force", "native", "java", "no-runtime").contains(name)
                 || (use || allow) && name.equals("write")
                 || !typed.isEmpty() && typed.get(0).equals("scan") && name.equals("grey")
                 || use && List.of("stop", "whatever-it-is").contains(name)) options.put(name, "yes"); // and elsewhere --stop says what

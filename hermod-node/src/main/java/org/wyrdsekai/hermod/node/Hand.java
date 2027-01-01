@@ -28,6 +28,8 @@ final class Hand implements TaskExecutor {
     static final String WAKE = "hermod.wake";
     /** Which updates wait for it. */
     static final String UPDATES = "hermod.updates";
+    /** The Hermod software version, not the protocol version. */
+    static final String VERSION = "hermod.version";
 
     private final Lending cards;
     private final Cards graphics;
@@ -54,7 +56,7 @@ final class Hand implements TaskExecutor {
     @Override
     public TaskResult execute(Job j) {
         try {
-            return TaskResult.ok(j.request().envelopeId(), switch (j.request().taskType()) { case LOOK -> look(); case KEPT -> kept.apply(j.request().personId()); case UPDATES -> updates(); case WAKE -> wake(j.request().params().getOrDefault("addresses", "")); default -> mine(j.request().params()) + stays(j.request().params()); });
+            return TaskResult.ok(j.request().envelopeId(), switch (j.request().taskType()) { case LOOK -> look(); case KEPT -> kept.apply(j.request().personId()); case UPDATES -> updates(); case VERSION -> Kind.VERSION; case WAKE -> wake(j.request().params().getOrDefault("addresses", "")); default -> mine(j.request().params()) + stays(j.request().params()); });
         } catch (IllegalArgumentException e) {
             return TaskResult.fail(j.request().envelopeId(), e.getMessage());
         }
@@ -168,5 +170,5 @@ final class Hand implements TaskExecutor {
         return d.toMinutes() + (d.toMinutes() == 1 ? " minute" : " minutes");
     }
 
-    private static final List<String> QUESTIONS = List.of(LOOK, MINE, KEPT, WAKE, UPDATES);
+    private static final List<String> QUESTIONS = List.of(LOOK, MINE, KEPT, WAKE, UPDATES, VERSION);
 }

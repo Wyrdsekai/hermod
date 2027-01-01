@@ -250,7 +250,7 @@ final class Operations implements Address.Answers {
         // what a program may ask, whoever started it.
         if (isHouseProgram(user) && !what.equals("program-take")) return fromProgram(user, what, args);
         return switch (what) {
-            case "status" -> status(user);
+            case "status" -> statusForUser(user, args.containsKey("versions"));
             case "look" -> text(atThisOrAnother(user, args, Hand.LOOK));
             case "mine" -> text(atThisOrAnother(user, args, Hand.MINE));
             case "page" -> page(user, args);
@@ -322,6 +322,8 @@ final class Operations implements Address.Answers {
             case "decline" -> { dropProposal(user, need(args, "number"), how(args)); yield text("gone"); }
             case "upkeep" -> upkeep(me(user), need(args, "what"), args);
             case "share-upkeep" -> shareUpkeep(user, args);
+            case "config" -> config(user, args);
+            case "notices-setting" -> object().put("enabled", program.home.settings().notices());
             case "told" -> toldTo(me(user));
             case "told-done" -> { var it = oneTold(me(user), need(args, "id")); atMachine(me(user), words().machineId(it.path("machine").asText()), OwnWork.WHAT, OwnWork.TOLD_DONE, Map.of("id", it.path("id").asText())); yield text("put away"); }
             case "answer" -> answerAtAKeyboard(user, args);
@@ -378,10 +380,22 @@ final class Operations implements Address.Answers {
     // ── looking ───────────────────────────────────────────────────────────
 
     /** Every machine, and of what it lends the things that whoever asks may use. A user the house does not know sees this machine. */
-    private JsonNode status(String user) throws IOException { return status(personOf(user).orElse(""), true); }
+    private JsonNode status(String user) throws IOException { return statusForUser(user, false); }
+
+    private JsonNode statusForUser(String user, boolean versions) throws IOException {
+        var me = personOf(user).orElse("");
+        Me caller = null;
+        if (versions && !me.isEmpty()) {
+            try { caller = me(user); } catch (IllegalArgumentException | IOException ignored) { /* local status still works */ }
+        }
+        return status(me, true, caller);
+    }
 
     /** @param atKeyboard whoever sits at this machine sees all of it */
-    private JsonNode status(String me, boolean atKeyboard) {
+    private JsonNode status(String me, boolean atKeyboard) { return status(me, atKeyboard, null); }
+
+    /** @param caller non-null only when {@code hermod upgrade} explicitly requests remote software versions */
+    private JsonNode status(String me, boolean atKeyboard, Me caller) {
         var o = object();
         if (atKeyboard) o.put("runs", Kind.here().word); // which kind of hermod it is; whoever may look at the machine from elsewhere reads it there
         if (!program.hasHouse()) return o.put("house", "");
@@ -397,9 +411,18 @@ final class Operations implements Address.Answers {
             boolean here = id.equals(h.key().id());
             if (me.isEmpty() && !here) continue;
             boolean there = here || h.service().table().isThere(id, now);
-            var x = all.addObject().put("name", m.body().name()).put("owner", words().person(m.body().ownerId())).put("here", here).put("there", there)
+            var x = all.addObject().put("id", id).put("name", m.body().name()).put("owner", words().person(m.body().ownerId())).put("here", here).put("there", there)
                 .put("expected", m.body().expected()).put("carrier", m.body().carries());
             h.service().table().lastHeard(id).ifPresent(t -> x.put("heard", Hand.span(Duration.between(t, now)) + " ago"));
+            // Software version is not a protocol version. Only queried on explicit upgrade checks; older hands simply report none.
+            var version = here ? Kind.VERSION : "";
+            if (!here && there && atKeyboard && caller != null) {
+                try { version = atMachine(caller, id, Offer.SERVICE, Hand.WHAT, Hand.VERSION, Map.of(), null, false).strip(); }
+                catch (IllegalArgumentException oldOrRefused) { /* it can still be upgraded by its name */ }
+            }
+            x.put("version", version);
+            x.put("busy", offers.stream().anyMatch(l -> l.machineId().equals(id)
+                && (l.offer().state() == org.wyrdsekai.hermod.OfferState.LENT || l.offer().state() == org.wyrdsekai.hermod.OfferState.COMING_BACK)));
             var of = x.putArray("offers");
             for (var l : offers) {
                 if (!l.machineId().equals(id)) continue;
@@ -3026,6 +3049,17 @@ final class Operations implements Address.Answers {
             : "this machine does not bring itself up to date or start again for the house any more");
     }
 
+    /** Change a setting that belongs to this machine, after the same local-manager check as its other settings. */
+    private JsonNode config(String user, Map<String, String> args) throws IOException {
+        needManager(user, args);
+        var setting = need(args, "setting");
+        if (!setting.equals("notices")) throw new IllegalArgumentException("this version knows only the setting 'notices'");
+        var value = need(args, "value");
+        if (!value.equals("on") && !value.equals("off")) throw new IllegalArgumentException("notices is on or off");
+        program.home.keep(program.home.settings().withNotices(value.equals("on")));
+        return text("signed release notices are " + value + " for the administrator's command line; the service never fetches them");
+    }
+
     // ── putting a machine into the house ──────────────────────────────────
 
     private static final String ROOT = "root";
@@ -3036,7 +3070,7 @@ final class Operations implements Address.Answers {
         var o = object();
         var a = o.putArray("carriers");
         var hosts = program.home.settings().hosts();
-        for (var c : list().carriers(now())) a.addObject().put("name", c.body().name()).put("at", String.join(",", c.body().carrierAt())).put("host", hosts.getOrDefault(c.body().name(), "")).put("here", c.record().id().equals(program.house().key().id()));
+        for (var c : list().carriers(now())) a.addObject().put("name", c.body().name()).put("at", String.join(",", c.body().carrierAt())).put("host", hosts.getOrDefault(c.body().name(), "")).put("here", c.record().id().equals(program.house().key().id())).put("id", c.record().id());
         return o;
     }
 

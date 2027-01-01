@@ -166,6 +166,15 @@ Security problems include:
   what the device says it is and which of its own drivers would take it. Storage, printers, scanners and sound that
   only plays are let in. A keyboard, a mouse, a hub, a Bluetooth adapter and a reader for smart cards never are,
   whatever the lending machine says and whatever option is given. In scope: anything that gets such a device let in.
+- **Forged release notices or unverified upgrades.** Release notices (`notice-v1\nhermod\n`) and release manifests
+  (`release-v1\nhermod\n`) are signed with an offline Ed25519 release key whose public key is embedded in `hermod-core`.
+  Only interactive admin CLI commands read cached signed notices; the `hermod` daemon (`hermod serve`) and `hermod mcp`
+  never contact the internet. Seeing a notice never executes code. `hermod upgrade` verifies the manifest signature,
+  rejects downgrades (unless `--force`), restricts download URLs and redirects to trusted HTTPS release hosts, checks
+  every archive's SHA-256, and pre-validates tar archive entries before unpacking or touching any machine. In scope:
+  any notice or manifest accepted without a valid signature from the embedded key, cross-domain replay between notices
+  and manifests, outbound release-metadata requests from the daemon or under `HERMOD_OFFLINE=1`, or an upgrade step
+  that installs an unverified or symlink/path-traversal artifact.
 
 ## Design Principles
 
@@ -194,8 +203,10 @@ These are the limits of what Hermod protects: what others can see or do in spite
 - **Who made the native program that you download.** The file beside a release on GitHub is built by GitHub from the
   released source, and its SHA-256 (a checksum) lies beside it. The checksum shows that the file arrived whole and is
   the one that lies there. It does not show who put it there, because both come from the same place. Whoever takes the
-  file believes GitHub, and those who may publish in this repository. Whoever does not want to, builds it:
-  `./scripts/build-native.sh`, which checks what it downloads (GraalVM) against a checksum that is in the source. (An
+  file directly believes GitHub, and those who may publish in this repository. `hermod upgrade` narrows this trust to
+  the maintainer's offline Ed25519 release key, which signs the release manifest naming each artifact's SHA-256 and
+  trusted HTTPS URL; whoever does not want to rely on a prebuilt binary builds it locally with
+  `./scripts/build-native.sh`, which checks what it downloads (GraalVM) against a checksum in the source. (An
   install also looks from which source the program says it was made. That keeps an old one from being taken for the
   present one; it is no protection against somebody who made another program on purpose.)
 - **Messages are signed, not encrypted.** Whoever runs the message server (the NATS server) can read what passes through

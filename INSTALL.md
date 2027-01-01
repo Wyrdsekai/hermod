@@ -511,16 +511,47 @@ program needs no Java development kit and no repository. Take the file and its c
 version on GitHub, and then, in the folder where they are:
 
 ```bash
-sha256sum --check hermod-0.4.2-linux-amd64.tar.gz.sha256
-tar -xzf hermod-0.4.2-linux-amd64.tar.gz
-hermod-0.4.2-linux-amd64/bin/hermod install --here --native
+sha256sum --check hermod-0.5.0-linux-amd64.tar.gz.sha256
+tar -xzf hermod-0.5.0-linux-amd64.tar.gz
+hermod-0.5.0-linux-amd64/bin/hermod install --here --native
 ```
 
-(With another version, its number stands in the place of `0.4.2`.) One computer of the house has to run the message
+(With another version, its number stands in the place of `0.5.0`.) One computer of the house has to run the message
 program, which is not in that file: `./scripts/fetch-nats-server.sh amd64`, in the repository, fetches it, and needs no
 Java.
 
 ## A newer version
+
+### With signed upgrades (`hermod upgrade`)
+
+Once a release is published with a signed release manifest, you can check and upgrade the whole house from your own
+computer in one command:
+
+```bash
+hermod upgrade --check              # verifies the signed manifest, compares versions, shows rollout order
+hermod upgrade                      # upgrades carriers first, then the remaining reachable machines
+hermod upgrade north tv             # upgrade specific machines only
+hermod upgrade --force              # also upgrade machines whose offers are currently busy, or downgrade
+```
+
+`hermod upgrade` fetches the signed manifest and release artifact once into `~/.cache/hermod/upgrades/`, checks the
+Ed25519 signature and SHA-256 before touching any machine, skips away or busy machines unless you pass `--force`, and
+always upgrades **carriers first** before the remaining machines. Each machine still uses the atomic swap and rollback
+path below and asks before changing anything.
+
+Interactive administrator commands (such as `hermod status`) also check a signed release notice at most once every 24
+hours so you do not miss routine updates or security fixes. **The `hermod` service itself never contacts the internet.**
+To switch notice checks off on a machine or in an offline environment:
+
+```bash
+hermod config set notices off       # turn off signed notice checks in this admin CLI
+HERMOD_OFFLINE=1 hermod status      # disable all release-metadata network access for one command or shell
+```
+
+If you run offline (`HERMOD_OFFLINE=1`), subscribe to the repository's GitHub Security Advisories and Releases Atom
+feed (`https://github.com/Wyrdsekai/hermod/releases.atom`) to hear about security patches.
+
+### From source
 
 Fetch the new source, build it, and run the same install commands again:
 

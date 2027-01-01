@@ -32,6 +32,17 @@ record Home(Path config, Path state, Path socket) {
 
     static Home under(Path dir) { return new Home(dir.resolve("etc"), dir.resolve("lib"), dir.resolve("hermod.sock")); }
 
+    /**
+     * Writable cache for the administrator's command line (signed notices and verified upgrade staging).
+     * Never points inside {@code /var/lib/hermod}, which is owned by the service account and unreadable to the admin.
+     */
+    static Path userCache() {
+        var one = System.getenv("HERMOD_HOME");
+        if (one != null && !one.isBlank()) return Path.of(one).resolve("cache");
+        var xdg = System.getenv("XDG_CACHE_HOME");
+        return Path.of(xdg != null && !xdg.isBlank() ? xdg : System.getProperty("user.home") + "/.cache", "hermod");
+    }
+
     MachineDirectory machine() { return new MachineDirectory(state); }
 
     /**
@@ -49,9 +60,10 @@ record Home(Path config, Path state, Path socket) {
      * @param rooms      the rooms that it gives people to run programs in; null if it gives none
      * @param upkeep     whether it brings itself up to date and starts again when the house asks, for whoever was given that
      * @param devices    what is plugged into it that it lends, each under a name of its own
+     * @param notices    whether the administrator's command line may fetch signed release notices; never the service
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Settings(String ownerId, String natsServer, List<SharedCard> cards, Map<String, String> people, Map<String, String> hosts, List<SharedModels> models, ServedPage page, SharedSpace space, Map<String, String> wakes, SharedRooms rooms, boolean upkeep, List<SharedDevice> devices) {
+    record Settings(String ownerId, String natsServer, List<SharedCard> cards, Map<String, String> people, Map<String, String> hosts, List<SharedModels> models, ServedPage page, SharedSpace space, Map<String, String> wakes, SharedRooms rooms, boolean upkeep, List<SharedDevice> devices, Boolean notices) {
         Settings {
             wakes = wakes == null ? Map.of() : Map.copyOf(wakes);
             ownerId = ownerId == null ? "" : ownerId;
@@ -61,6 +73,8 @@ record Home(Path config, Path state, Path socket) {
             hosts = hosts == null ? Map.of() : Map.copyOf(hosts);
             models = models == null ? List.of() : List.copyOf(models);
             devices = devices == null ? List.of() : List.copyOf(devices); // settings that were kept before there were any
+            // Older settings.json files lack "notices"; default to enabled rather than silently turning notices off on upgrade.
+            notices = notices == null ? Boolean.TRUE : notices;
         }
         /**
          * Where the message server is, unless somebody said. On Windows it lies with the program; and what an older
@@ -71,32 +85,33 @@ record Home(Path config, Path state, Path socket) {
             return !nobody ? said : windows ? programFiles + "\\hermod\\nats-server.exe" : "/opt/hermod/nats-server";
         }
 
-        Settings(String ownerId, String natsServer, List<SharedCard> cards, Map<String, String> people) { this(ownerId, natsServer, cards, people, Map.of(), List.of(), null, null, Map.of(), null, false, List.of()); }
-        Settings with(List<SharedCard> c) { return new Settings(ownerId, natsServer, c, people, hosts, models, page, space, wakes, rooms, upkeep, devices); }
-        Settings withModels(List<SharedModels> m) { return new Settings(ownerId, natsServer, cards, people, hosts, m, page, space, wakes, rooms, upkeep, devices); }
-        Settings withSpace(SharedSpace sp) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, sp, wakes, rooms, upkeep, devices); }
+        Settings(String ownerId, String natsServer, List<SharedCard> cards, Map<String, String> people) { this(ownerId, natsServer, cards, people, Map.of(), List.of(), null, null, Map.of(), null, false, List.of(), true); }
+        Settings with(List<SharedCard> c) { return new Settings(ownerId, natsServer, c, people, hosts, models, page, space, wakes, rooms, upkeep, devices, notices); }
+        Settings withModels(List<SharedModels> m) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, devices, notices); }
+        Settings withSpace(SharedSpace sp) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, sp, wakes, rooms, upkeep, devices, notices); }
         /** @param addresses empty to forget them */
         Settings withWaking(String machine, String addresses) {
             var w = new java.util.TreeMap<>(wakes);
             if (addresses.isEmpty()) w.remove(machine); else w.put(machine, addresses);
-            return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, w, rooms, upkeep, devices);
+            return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, w, rooms, upkeep, devices, notices);
         }
-        Settings withUpkeep(boolean does) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, does, devices); }
-        Settings withRooms(SharedRooms r) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, r, upkeep, devices); }
-        Settings withDevices(List<SharedDevice> d) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, d); }
-        Settings withPage(ServedPage p) { return new Settings(ownerId, natsServer, cards, people, hosts, models, p, space, wakes, rooms, upkeep, devices); }
+        Settings withNotices(boolean does) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, devices, does); }
+        Settings withUpkeep(boolean does) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, does, devices, notices); }
+        Settings withRooms(SharedRooms r) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, r, upkeep, devices, notices); }
+        Settings withDevices(List<SharedDevice> d) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, d, notices); }
+        Settings withPage(ServedPage p) { return new Settings(ownerId, natsServer, cards, people, hosts, models, p, space, wakes, rooms, upkeep, devices, notices); }
         /** @param host empty when the machine is gone */
         Settings withHost(String machine, String host) {
             var h = new java.util.TreeMap<>(hosts);
             if (host.isEmpty()) h.remove(machine); else h.put(machine, host);
-            return new Settings(ownerId, natsServer, cards, people, h, models, page, space, wakes, rooms, upkeep, devices);
+            return new Settings(ownerId, natsServer, cards, people, h, models, page, space, wakes, rooms, upkeep, devices, notices);
         }
         Settings withPerson(String user, String personId) {
             var p = new java.util.TreeMap<>(people);
             p.put(user, personId);
-            return new Settings(ownerId, natsServer, cards, p, hosts, models, page, space, wakes, rooms, upkeep, devices);
+            return new Settings(ownerId, natsServer, cards, p, hosts, models, page, space, wakes, rooms, upkeep, devices, notices);
         }
-        Settings ownedBy(String id) { return new Settings(id, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, devices); }
+        Settings ownedBy(String id) { return new Settings(id, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, devices, notices); }
     }
 
     /**

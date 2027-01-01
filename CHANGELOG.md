@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.5.0 (2027-01-01)
+
+**In short:** interactive admin commands can now show offline-signed release and security notices, and `hermod upgrade`
+verifies a signed release manifest and rolls out updates across the house — carriers first — without ever giving the
+`hermod` daemon internet access or silent background auto-updates.
+
+### New things you can do
+
+**Signed release and security notices in the admin CLI.** Interactive administrator commands (such as `hermod status`)
+check `https://wyrdsekai.org/hermod/v1/notice` at most once every 24 hours, caching verified notices in
+`~/.cache/hermod/notice.json`. Routine releases appear as one quiet footer line on `hermod status`; security advisories
+(`severity: "security"` or running below `min_safe`) print a prominent `SECURITY NOTICE:` banner to stderr.
+- **Daemons stay 100% offline.** `hermod serve`, `hermod mcp`, and install helpers never fetch notices or print banners.
+- **Easy opt-out.** Run `hermod config set notices off` (persisted on that machine; older `settings.json` files default
+  to notices enabled on upgrade) or set `HERMOD_OFFLINE=1` to stop all release-metadata network access completely.
+
+**Operator-driven `hermod upgrade`.** Check and roll out a signed Hermod release across the household in one command:
+
+```bash
+hermod upgrade --check
+hermod upgrade [--native|--java] [--force] [--manifest <path|url>] [machine...]
+```
+
+- Verifies the Ed25519 signature over the detached release manifest (`release-v1\nhermod\n`) and the SHA-256 digest of
+  every downloaded archive before touching any machine.
+- Refuses downgrades, missing SSH hosts, untrusted download or redirect hosts, and tar entries with symlinks or parent
+  traversal before installing anything.
+- Always upgrades **carriers first**, then remaining reachable machines, skipping away or busy machines unless
+  `--force` is given, and reusing Hermod's atomic swap, `hermod can-read` pre-check, and rollback path.
+
+**Pure-JDK offline verifier in `hermod-core`.** Added `SignedNotice` and `ReleaseManifest` (zero runtime dependencies;
+`:hermod-core:checkNoDependencies` stays green) with strict bounded JSON parsing, SemVer 2.0.0 ordering, domain
+separation (`notice-v1\nhermod\n` vs `release-v1\nhermod\n`), and the embedded Ed25519 release public key.
+
+### How this version was tested
+
+**Tried on real computers and programs:**
+
+- Full `hermod-core` (322 tests, including 18 new fail-closed signature, domain-separation, SemVer, and URL-trust
+  tests), `hermod-nats` (38 unit tests), `hermod-phone` (83 tests), and `hermod-node` upgrade, notice, redirect,
+  tar-precheck, backward-compatible `settings.json`, and all static guardrail suites (68 tests) on Linux x86-64.
+- Static module (`checkJavaModules`), zero-dependency (`checkNoDependencies`), native-image reflection metadata
+  (`ours.json` via `checkNativeList` and `nativeListGapsAreFound`), zero Javadoc warnings, offline signer roundtrip
+  smoke tests (`test-hermod-sign.sh`, 15/15 checks), and clean OSS export (`scripts/export-oss.sh`, 0 HIGH findings).
+
+**Not tried on real hardware.** These may well work, but nobody has checked for 0.5.0 specifically:
+
+- Windows, macOS, and the Android/iPhone apps (phone and device-loan code was unchanged in 0.5.0).
+- Live end-to-end `hermod upgrade` against a hosted `wyrdsekai.org/hermod/v1/release` manifest (verified offline and
+  against a local HTTP redirect server; first live manifest publishes alongside `v0.5.0`).
+
+### Updating from 0.4.2
+
+Install 0.5.0 over 0.4.2 as usual ([INSTALL.md](INSTALL.md#a-newer-version)), updating carriers first. Existing
+`settings.json` files without a `notices` field automatically enable admin-CLI notice checks on upgrade (`hermod config
+set notices off` or `HERMOD_OFFLINE=1` turns them off). From 0.5.0 onward, future releases can be rolled out with
+`hermod upgrade`.
+
+### Technical notes
+
+For people who look after the computers, and for programmers.
+
+- **Protocol stays at version 3.** Older 0.4.x machines that do not answer `hermod.version` remain upgradeable by name.
+- **Zero-dependency core unchanged.** `SignedNotice` and `ReleaseManifest` use only JDK 21 `Ed25519` and a bounded
+  strict JSON reader (`:hermod-core:checkNoDependencies` passes).
+- **Separate domains.** Notices sign `notice-v1\nhermod\n` + raw UTF-8 bytes; release manifests sign
+  `release-v1\nhermod\n` + raw UTF-8 bytes. Neither can replay as the other.
+
 ## 0.4.2 (2027-01-01)
 
 **In short:** programs that talk to a lent model through Hermod's local OpenAI-compatible address can now send chat
