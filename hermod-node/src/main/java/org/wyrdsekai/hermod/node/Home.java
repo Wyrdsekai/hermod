@@ -87,7 +87,7 @@ record Home(Path config, Path state, Path socket) {
 
         Settings(String ownerId, String natsServer, List<SharedCard> cards, Map<String, String> people) { this(ownerId, natsServer, cards, people, Map.of(), List.of(), null, null, Map.of(), null, false, List.of(), true); }
         Settings with(List<SharedCard> c) { return new Settings(ownerId, natsServer, c, people, hosts, models, page, space, wakes, rooms, upkeep, devices, notices); }
-        Settings withModels(List<SharedModels> m) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, space, wakes, rooms, upkeep, devices, notices); }
+        Settings withModels(List<SharedModels> m) { return new Settings(ownerId, natsServer, cards, people, hosts, m, page, space, wakes, rooms, upkeep, devices, notices); }
         Settings withSpace(SharedSpace sp) { return new Settings(ownerId, natsServer, cards, people, hosts, models, page, sp, wakes, rooms, upkeep, devices, notices); }
         /** @param addresses empty to forget them */
         Settings withWaking(String machine, String addresses) {
